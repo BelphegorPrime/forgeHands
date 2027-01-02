@@ -4,6 +4,7 @@ import { metrics } from '../metrics.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { agentBranch } from './bot.ts';
+import type { ExecutionBackend } from './execution-backend.ts';
 
 // Nudge (NUDGE_AT_PERCENT): a run's actions are counted at most once a minute, and not before the run is three minutes old.
 const NUDGE_CHECK_EVERY_MS = 60000;
@@ -18,7 +19,7 @@ export interface NudgerHost {
   jobs: JobLedger;
   logger: Logger;
   now: () => number;
-  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
+  backend: ExecutionBackend;
   branchExists(repository: string, branch: string): Promise<boolean>;
   sendMessage(job: Job, text: string, timeoutMs?: number): Promise<void>;
 }
@@ -178,29 +179,23 @@ export class Nudger {
 
   // Whether a user message with the marker is among the newest events of the conversation. Throws when the events cannot be read.
   async nudgeInEvents(job: Job, marker: string): Promise<boolean> {
-    const response = await this.host.api(
-      'GET',
-      '/api/conversations/' +
-        encodeURIComponent(job.conversation_id!) +
-        '/events/search?limit=30&sort_order=TIMESTAMP_DESC',
-      undefined,
+    const page = await this.host.backend.searchEvents(
+      job.conversation_id!,
+      { limit: 30, order: 'TIMESTAMP_DESC' },
       job.event.repository.full_name,
     );
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const items = ((await response.json()) as Json)?.items || [];
+    if (!page.ok) throw new Error('HTTP ' + page.httpStatus);
+    const items = page.value?.items || [];
     return items.some((item: Json) => item?.source !== 'agent' && JSON.stringify(item).includes(marker));
   }
 
   // The agent actions of a conversation so far: OpenHands' event count, restricted to ActionEvent. Throws when the count cannot be read.
   async actionCount(job: Job): Promise<number> {
-    const response = await this.host.api(
-      'GET',
-      '/api/conversations/' + encodeURIComponent(job.conversation_id!) + '/events/count?kind=ActionEvent',
-      undefined,
-      job.event.repository.full_name,
-    );
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const data = (await response.json()) as Json;
+    // A backend without a countable event log refuses the count; the caller reads that as unknown, as it reads a failed count.
+    if (!this.host.backend.countActions) throw new Error('the backend cannot count actions');
+    const counted = await this.host.backend.countActions(job.conversation_id!, job.event.repository.full_name);
+    if (!counted.ok) throw new Error('HTTP ' + counted.httpStatus);
+    const data = counted.value as Json;
     const count = typeof data === 'number' ? data : Number(data?.count);
     if (!Number.isSafeInteger(count) || count < 0) throw new Error('the answer carries no count');
     return count;

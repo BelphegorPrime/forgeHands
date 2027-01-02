@@ -6,6 +6,7 @@ import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { botKey, issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
+import type { ExecutionBackend } from './execution-backend.ts';
 import { roundsWithin } from './factory-routes.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import { hasLegacyReleaseReservation } from './release-admission.ts';
@@ -14,7 +15,7 @@ import type { Workspace } from './workspace.ts';
 // What TicketCleanup reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
 export interface TicketCleanupHost {
-  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
+  backend: ExecutionBackend;
   config: DirectConfig;
   forge: Forge;
   jobs: JobLedger;
@@ -256,22 +257,22 @@ export class TicketCleanup {
       if (isDry(this.host.config, job.event.repository.full_name)) continue; // a dry run archives nothing, and must not mark it as done
       if (done++ >= 20) break;
       try {
-        const response = await this.host.api('GET', '/api/conversations/' + encodeURIComponent(job.conversation_id));
-        if (response.status === 404) {
+        const read = await this.host.backend.read(job.conversation_id);
+        if (!read.ok && read.failure === 'missing') {
           job.archived = true;
           changed = true;
           continue;
         }
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        const data = (await response.json()) as Json;
-        if ((data.execution_status || data.status) === 'running') continue;
-        const patched = await this.host.api(
-          'PATCH',
-          '/api/conversations/' + encodeURIComponent(job.conversation_id),
-          { tags: { ...(data.tags || {}), archived: 'true' } },
+        if (!read.ok) throw new Error('HTTP ' + read.httpStatus);
+        if (read.value.status === 'running') continue;
+        // Archiving keeps the labels the conversation has and adds one.
+        if (!this.host.backend.setTags) throw new Error('the backend cannot label conversations');
+        const patched = await this.host.backend.setTags(
+          job.conversation_id,
+          { ...(read.value.tags || {}), archived: 'true' },
           job.event.repository.full_name,
         );
-        if (!patched.ok) throw new Error('HTTP ' + patched.status);
+        if (!patched.ok) throw new Error('HTTP ' + patched.httpStatus);
         job.archived = true;
         changed = true;
       } catch (error) {
@@ -321,13 +322,10 @@ export class TicketCleanup {
       }
       if (isDry(this.host.config, jobs[0].event.repository.full_name)) continue; // a dry run deletes nothing, and marks nothing
       try {
-        const response = await this.host.api(
-          'DELETE',
-          '/api/conversations/' + encodeURIComponent(conversation),
-          undefined,
-          jobs[0].event.repository.full_name,
-        );
-        if (response.status !== 404 && !response.ok) throw new Error('HTTP ' + response.status);
+        if (!this.host.backend.delete) throw new Error('the backend cannot delete conversations');
+        const removed = await this.host.backend.delete(conversation, jobs[0].event.repository.full_name);
+        // A conversation that is gone already counts as deleted.
+        if (!removed.ok && removed.failure !== 'missing') throw new Error('HTTP ' + removed.httpStatus);
         for (const job of jobs) job.conversation_deleted = true;
         deleted += 1;
         changed = true;

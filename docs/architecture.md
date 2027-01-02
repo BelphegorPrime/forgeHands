@@ -62,7 +62,7 @@ flowchart LR
 | Dispatcher | `src/agent/dispatch.ts` | Maps labels to agent profiles, queues work, runs the tick. Its collaborators each hold a port to it. |
 | Collaborators | `src/agent/*.ts` | Review, merge, security review, epic review, release flow, scheduler, run watcher, watchdogs. |
 | Forge client | `src/types/forge.ts`, `src/forge/index.ts` | The only way to reach a git server. Writes go through the transport, which stops them in a dry run. |
-| OpenHands gate | `src/agent/openhands.ts` | The only way to reach OpenHands. A dry run stops writes here. |
+| OpenHands gate | `src/agent/openhands.ts` | The only way to reach OpenHands. A dry run stops writes here. The callers reach it through the execution port (`src/agent/execution-backend.ts`), whose OpenHands adapter is in the same file. |
 | Breakers | `src/agent/clone-breaker.ts`, `src/agent/provider-breaker.ts` | Hold new starts after repeated failures of one shared cause. |
 | Ledger | `src/store/jobs.ts`, `src/store/job-store.ts`, `src/store/audit-ledger.ts`, `src/store/decision-ledger.ts` | Holds the facts that must survive a restart: jobs, holds, breaker state, the audit timeline and decisions. One file, one write queue. |
 | HTTP server | `src/server/app.ts` | Webhook endpoint, status pages, metrics, control API, dashboard. |

@@ -187,7 +187,9 @@ export function schedulerPort(read: () => Dispatcher): SchedulerHost {
       return read().tracing;
     },
     takeJobOrigin: (...args) => read().takeJobOrigin(...args),
-    api: (...args) => read().api(...args),
+    get backend() {
+      return read().backend;
+    },
     abandonCloneTrial: (...args) => read().abandonCloneTrial(...args),
     admitCloneTrial: (...args) => read().admitCloneTrial(...args),
     confirmCloneTrial: (...args) => read().confirmCloneTrial(...args),
@@ -265,7 +267,9 @@ export function nudgerPort(read: () => Dispatcher): NudgerHost {
     get now() {
       return read().now;
     },
-    api: (...args) => read().api(...args),
+    get backend() {
+      return read().backend;
+    },
     branchExists: (...args) => read().branchExists(...args),
     sendMessage: (...args) => read().sendMessage(...args),
   };
@@ -356,7 +360,9 @@ export function ticketCleanupPort(read: () => Dispatcher): TicketCleanupHost {
     get workspace() {
       return read().workspace;
     },
-    api: (...args) => read().api(...args),
+    get backend() {
+      return read().backend;
+    },
   };
 }
 
