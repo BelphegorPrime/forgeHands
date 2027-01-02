@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## AGENTS.md maintenance starts without an agent (2027-01-02, #1615)
+
+The first stage is a weekly check without a model run: one ticket for the files, links and npm scripts that `AGENTS.md` names and the repository does not have. An agent that proposes the correction comes as a second stage. It may only replace a reported name by another one, never reword a line, and a human merges its draft.
+
 ## The first workflow check is the documentation comparison, and it only reports (2027-01-02, #1620)
 
 A factory profile can select the built-in check `documentation-drift`. It runs on every green commit of a pull request, has a time limit and never blocks a merge. Whether a check may block one is a separate decision.

@@ -1,3 +1,4 @@
+import { AgentsMdCheck } from '../agent/agents-md-check.ts';
 import { BranchRefresher } from '../agent/branch-refresh.ts';
 import {
   branchRefresherPort,
@@ -37,6 +38,7 @@ import { Scope } from './container.ts';
 import { type CheckRegistry, createCheckRegistry } from './extensions.ts';
 import { createStateFiles } from './files.ts';
 import {
+  agentsMdCheckService,
   branchRefresherService,
   checkRegistryService,
   clockService,
@@ -104,6 +106,7 @@ export function registerDispatcher(scope: Scope, grantBrokers: RepositoryGrantBr
     const drift = new DocumentationDrift(documentationDriftPort(read, s.resolve(checkRegistryService)));
     return (event, pins) => drift.report(event, pins);
   });
+  scope.provide(agentsMdCheckService, () => new AgentsMdCheck(read()));
   scope.singleton(Dispatcher);
   built = scope.resolve(Dispatcher);
   return built;
