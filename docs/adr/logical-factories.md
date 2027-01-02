@@ -9,7 +9,7 @@ Repositories already have a profile (`factory_profiles.factories`, #1618) and ru
 
 ## Decision
 
-A logical factory is an operator-owned id with a list of repositories and two optional budgets, `max_concurrent` and `max_starts_per_hour`. Each repository is in at most one. A run records its factory on its job when it starts, and both budgets count jobs by that record. The budgets are checked after the global limits and before the tier quota, so an exhausted factory holds only its own jobs. Budgets may only be below the global limits, which is checked at the start.
+A logical factory is an operator-owned id with a list of repositories and two optional budgets, `max_concurrent` and `max_starts_per_hour`. Each repository is in at most one. A run records its factory on its job when it starts, and both budgets count jobs by that record. The budgets are checked after the global limits and before the tier quota, so an exhausted factory holds only its own jobs. A budget may not exceed the global limit; this is checked at the start.
 
 ## Alternatives
 
