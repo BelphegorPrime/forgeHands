@@ -1,4 +1,5 @@
 import { dirname, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { createDecisionClient, type DecisionClient, type DecisionClientConfig } from '../ai/decision-client.ts';
 import { type ForgeInstance, resolveForgeInstances } from '../forge/instances.ts';
 import { createLogger, type StructuredLogger } from '../logging/logger.ts';
@@ -133,8 +134,7 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
           changed.push('factory_profiles');
         // The repository-to-instance bindings are read once at startup, so any change to the raw map waits for a restart; no key or
         // value from it is ever included in the log.
-        if (JSON.stringify(repositoryInstances) !== JSON.stringify(file.repositoryInstances))
-          changed.push('repositoryInstances');
+        if (!isDeepStrictEqual(repositoryInstances, file.repositoryInstances)) changed.push('repositoryInstances');
         if (changed.length === 0) {
           previousProblem = '';
           return;

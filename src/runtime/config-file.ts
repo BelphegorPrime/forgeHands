@@ -129,6 +129,16 @@ function isCanonicalInstanceRepository(key: string): boolean {
   return owner !== '.' && owner !== '..' && repository !== '.' && repository !== '..';
 }
 
+// Whitespace around either path component names the same repository, so such a variant collides with the canonical key.
+function instanceRepositoryTarget(key: string): string | undefined {
+  const lowered = key.toLowerCase().trim();
+  if (isCanonicalInstanceRepository(lowered)) return lowered;
+  const parts = lowered.split('/');
+  if (parts.length !== 2) return undefined;
+  const candidate = parts.map((part) => part.trim()).join('/');
+  return isCanonicalInstanceRepository(candidate) ? candidate : undefined;
+}
+
 /**
  * Reads the trusted repository-to-instance bindings of the mounted file. Only a canonical lowercase `owner/repo` key with one exact
  * nonempty instance name grants a binding; a malformed or ambiguous entry is null, and a repository without an entry has no binding.
@@ -138,8 +148,8 @@ export function decodeRepositoryInstanceBindings(raw: unknown): ReadonlyMap<stri
   const bindings = new Map<string, string | null>();
   if (raw === undefined || !isRecord(raw)) return bindings;
   for (const [key, value] of Object.entries(raw)) {
-    const repository = key.toLowerCase().trim();
-    if (!isCanonicalInstanceRepository(repository)) continue;
+    const repository = instanceRepositoryTarget(key);
+    if (repository === undefined) continue;
     // A case or whitespace variant never grants a binding; it collides with its canonical repository and makes it ambiguous.
     if (key !== repository) {
       bindings.set(repository, null);
