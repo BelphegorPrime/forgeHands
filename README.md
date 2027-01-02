@@ -763,8 +763,6 @@ factory_profiles:
 
 A setting that is left out sets no limit. A profile only narrows: it never picks another route, and it never raises a limit.
 
-**Workflow definitions (opt-in, nothing runs yet).** The same file may hold a `workflows` section. It is validated and compiled at startup, and `node tools/explain-workflows.ts CONFIG_FILE` prints the plans and their revisions. No stage is executed, and a file without the section is unchanged. See [Opt-in workflow definitions](docs/configuration.md#opt-in-workflow-definitions) and the [ADR](docs/adr/workflow-schema.md).
-
 **Overrides.** A factory may override only what its profile lists in `overridable`, and only to tighten it. A higher number, a tier that is not in the profile's list, or `security_review: false` where the profile says `true` is refused. So are an unknown profile, a `profile_version` that does not match, a repository assigned twice, a profile defined twice and any other key; there is no inheritance between profiles. Each of these stops the start. On a live edit the file is refused and the previous settings stay; a valid change of the section takes effect at the next start.
 
 **A tier that is not allowed.** The ticket stays queued, and the queue shows `tier <name> not allowed by the factory profile`. It waits until the operator changes the profile or the route, so check that the tiers of the planner, review and security review routes are in the list. The idle line, `idle.reasons.profile` in `/status.json` (present only when it is not zero) and the gauge `forgehands_idle_jobs{reason="profile"}` count these jobs, and they count toward the stall alert.
@@ -778,6 +776,8 @@ A setting that is left out sets no limit. A profile only narrows: it never picks
 **See it before a start.** `node tools/explain-factories.ts <config file>` prints the effective settings of every factory and, for each route, whether it starts, its limits and its escalation and fallback targets. It reads only that file (and `LABEL_ROUTES` from the environment when the file has no routes) and starts nothing. It needs a checkout of ForgeHands; the image does not contain it. Use the version that runs, since an older one refuses settings it does not know.
 
 Release plans and the isolated release preparation do not use the routes this way, so profiles do not limit them.
+
+**Workflow definitions (opt-in, nothing runs yet).** The same file may hold a `workflows` section. It is validated and compiled at startup, and `node tools/explain-workflows.ts CONFIG_FILE` prints the plans and their revisions. No stage is executed, and a file without the section is unchanged. See [Opt-in workflow definitions](docs/configuration.md#opt-in-workflow-definitions) and the [ADR](docs/adr/workflow-schema.md).
 
 ## Behaviour in detail
 
