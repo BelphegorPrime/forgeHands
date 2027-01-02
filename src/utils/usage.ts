@@ -23,9 +23,6 @@ export function sumTokens(runs: Iterable<Partial<TokenTotals>>): Required<TokenT
   return total;
 }
 
-// Cost in USD as the status shows it: three decimals.
-export const roundCost = (cost: number): number => Math.round(cost * 1000) / 1000;
-
 // The tokens a run spent: prompt, completion and reasoning. A counter nobody reported is null, and so is the total when none did.
 export interface SpentTokens {
   prompt: number | null;

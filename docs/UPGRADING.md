@@ -32,6 +32,16 @@ The status session cookie (`forgehands_status`, 8 hours) is now signed with a ge
 
 Check it after the upgrade: with `STATUS_TOKEN` set, `curl -fsS -D - -o /dev/null -H "authorization: Bearer ${STATUS_TOKEN}" "https://<your-host>/status.json"` prints a `set-cookie` header, which ends in `; Secure` only when the connection is TLS or `STATUS_COOKIE_SECURE=1` is set.
 
+## Unreleased: the status data has no totals of cost
+
+`/status.json`, `/api/dashboard` and the dashboard WebSocket no longer add up the reported cost. An earlier note said that a script that totals `cost` keeps working. That no longer holds: change such a script to tokens.
+
+- **Removed.** `cost` in `summary[repo].last_7_days` and `last_30_days`, in `issues[].usage`, its `by_kind`, `issues[].usage_by_role` and `expensive[]`; and `attempt_analytics.currencies`. Read the `tokens` next to them instead, and for a model `attempt_analytics.dimensions.requested_model[].spent`.
+- **Changed.** `most_expensive_open_issues` ranks by tokens (prompt, completion and reasoning), and its rows have `tokens` in place of `cost`. `expensive` leaves out standalone pull requests, as `most_expensive_open_issues` already did.
+- **Kept.** `issues[].runs[].cost` is the amount the ledger has for one run, now unrounded. Amounts from before this release may be sums over several conversations, so do not build a total from them. The ledger itself is not rewritten.
+
+Check your scripts before the upgrade: `curl -fsS -H "authorization: Bearer ${STATUS_TOKEN}" "https://<your-host>/status.json" | jq '.most_expensive_open_issues[0]'` shows `tokens` after it.
+
 ## Unreleased: stricter HTTP input checks
 
 Three checks now refuse what they used to accept. Most clients are unaffected.
@@ -803,5 +813,5 @@ The settings that warned at start since 0.11.0 are removed. A start with one of 
 - **Nothing to configure, nothing to migrate.** The change is additive. The ledger keeps every field it had; no record is rewritten and no version of the ledger changes.
 - **The dashboard shows tokens, not money.** The Cost columns and the "Run cost" card are now Tokens, and "Most expensive open tickets" is "Most tokens in open tickets". If you read a dollar figure from the dashboard, read the token totals instead.
 - **New fields in `/status.json` and `/api/dashboard` (additive).** `summary[repo].last_7_days.tokens` and `last_30_days.tokens` give the tokens a window spent (`prompt`, `completion`, `reasoning`, `total`); `attempt_analytics.dimensions.requested_model[].spent` gives the tokens each configured model spent. A counter no run reported is `null`, never `0`. `expensive` is the ranking the dashboard uses.
-- **Kept as reported.** `cost` in the summary, the run and the ticket usage, and `most_expensive_open_issues` stay in the data with the currency undeclared. Nothing is converted or summed into a headline figure. A script that totals `cost` keeps working; it just no longer matches the dashboard.
+- **The reported cost.** This step kept `cost` and its totals in the data. A later one removes the totals: see "Unreleased: the status data has no totals of cost".
 - **The server-rendered status table** has a Tokens column in place of Cost.

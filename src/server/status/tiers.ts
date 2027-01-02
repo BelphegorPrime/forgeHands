@@ -4,7 +4,7 @@ import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, Job, MergeRecord } from '../../types.ts';
 import { repositoryOfKey } from '../../utils/keys.ts';
 import { percentile } from '../../utils/stats.ts';
-import { addTokens, roundCost, spentTokens } from '../../utils/usage.ts';
+import { addTokens, spentTokens } from '../../utils/usage.ts';
 import { FIX_ROUND_KINDS } from './jobs.ts';
 import { DAY_MS } from './shared.ts';
 import type { Summary, TierStats, TierTokens } from './types.ts';
@@ -13,7 +13,7 @@ import type { Summary, TierStats, TierTokens } from './types.ts';
 // What the ledger (30 days) says about the work of the last `days` days, per repository and over the tickets (repo#issue) of its jobs.
 // A ticket counts as merged when ForgeHands merged its pull request or saw it merged (`merged_at`), as merged without a human when ForgeHands
 // merged it and it was never handed to a human (BLOCKED_LABEL). Time to merge runs from the first run of the ticket (its trigger label).
-// Retries and cost add up over the runs created in the window.
+// Retries and tokens add up over the runs created in the window.
 function summarize(
   config: DirectConfig,
   jobs: Job[],
@@ -73,7 +73,6 @@ function summarize(
         INFRA_KINDS.map((kind) => [kind, fresh.reduce((sum, job) => sum + (job.infra_failures?.[kind] ?? 0), 0)]),
       ),
       tokens: spentTokens(fresh.map((job) => job.tokens)),
-      cost: roundCost(fresh.reduce((sum, job) => sum + (job.cost || 0), 0)),
     };
   }
   return result;

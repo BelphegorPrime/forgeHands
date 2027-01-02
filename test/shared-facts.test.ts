@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { duration } from '#src/server/status/render.js';
 import { agentBranch, issueOfBranch } from '#src/utils/bot-rules.js';
-import { addTokens, roundCost, sumTokens, TOKEN_FIELDS } from '#src/utils/usage.js';
+import { addTokens, sumTokens, TOKEN_FIELDS } from '#src/utils/usage.js';
 import { ageText } from '../ui/src/factory-view.ts';
 
 test('token helpers agree: the three tier fields of a sum equal the same fields of the five-field sum', () => {
@@ -16,12 +16,6 @@ test('token helpers agree: the three tier fields of a sum equal the same fields 
   for (const run of runs) addTokens(tier, run, ['prompt', 'completion', 'cache_read'] as const);
   assert.deepEqual(tier, { prompt: all.prompt, completion: all.completion, cache_read: all.cache_read });
   assert.deepEqual(Object.keys(all), [...TOKEN_FIELDS]);
-});
-
-test('cost is rounded to three decimals', () => {
-  assert.equal(roundCost(0.1 + 0.2), 0.3);
-  assert.equal(roundCost(1.23456), 1.235);
-  assert.equal(roundCost(0), 0);
 });
 
 test('agent branch name: built from the ticket and read back, other names have no ticket', () => {
