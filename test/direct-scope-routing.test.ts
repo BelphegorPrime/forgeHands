@@ -510,6 +510,8 @@ test('a finished approval run with a dry run changes nothing and leaves the requ
 test('a failed ticket read leaves the request planning and the next pass applies the approval once', async () => {
   const t = resumeSetup();
   t.state.comments = [comment(decision(t))];
+  // The approval run starts first: a ticket that cannot be read starts no run at all.
+  await t.dispatcher.tick();
   t.state.fail = 'read';
   await endApproval(t);
   assert.deepEqual(t.forge.wrote(), []);

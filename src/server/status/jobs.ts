@@ -1,5 +1,6 @@
 import { pendingEpics } from '../../agent/epic-sweep.ts';
 import { behindBlocked, blockedTickets, stalledTickets } from '../../agent/stuck.ts';
+import { heldText } from '../../agent/ticket-hold.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
@@ -206,6 +207,7 @@ export function stateOf(
   const active = runs.find((run) => run.status === 'running' || run.status === 'queued');
   // A queued run waits for the disk (DISK_MIN_FREE_GB); a running one is not touched by the hold.
   if (active && active.status === 'queued' && hold) return 'queued: ' + hold;
+  if (active?.held_by && active.status === 'queued') return 'queued: ' + heldText(active.held_by);
   if (active?.infra_wait) return 'queued: waiting for infrastructure retry';
   if (active && active.retry_at && active.status === 'queued')
     return (
@@ -394,6 +396,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
       result: job.result && PUBLIC_RUN_RESULTS.has(job.result) ? job.result : undefined,
       conversation: null,
       infra_wait: job.status === 'queued' && (job.infra_retry ?? 0) > 0,
+      held_by: job.held_by,
       pr: job.event?.pull_request?.number || null,
       started: job.started ? new Date(job.started).toISOString() : null,
       finished: job.finished ? new Date(job.finished).toISOString() : null,
@@ -520,7 +523,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
         blocked_by_epic_gaps: gaps,
         ...(decision ? { merge_decision: { reason: decision.reason, at: new Date(decision.at).toISOString() } } : {}),
         ...(closed.has(entry.key) ? { closed: true as const } : {}),
-        runs: entry.runs.map(({ created: _created, infra_wait: _infraWait, ...run }) => run),
+        runs: entry.runs.map(({ created: _created, infra_wait: _infraWait, held_by: _heldBy, ...run }) => run),
         usage: entry.usage,
         ...(Object.keys(entry.roles).length ? { usage_by_role: entry.roles } : {}),
         last: entry.last,

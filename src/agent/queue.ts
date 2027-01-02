@@ -6,6 +6,7 @@ import { inheritedPriorities, priorityDetails } from './priority.ts';
 import { isHeldRelease } from './release-admission.ts';
 import type { Scheduler } from './scheduler.ts';
 import { behindBlocked, blockedTickets } from './stuck.ts';
+import { heldText } from './ticket-hold.ts';
 import { localWaits } from './waits.ts';
 
 // What the queue view reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. The two scheduler calls read the
@@ -96,6 +97,7 @@ function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string,
   }
   return (
     holdText(hold) ??
+    (job.held_by ? heldText(job.held_by) : null) ??
     (job.next_try && job.next_try > now ? 'retry at ' + new Date(job.next_try).toISOString() : null) ??
     (!host.config.routes.has(job.label) ? 'route unavailable' : null) ??
     (isDry(host.config, repository) ? 'dry run' : null)

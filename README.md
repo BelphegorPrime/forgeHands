@@ -1219,12 +1219,22 @@ Some work needs something only a person can provide: a token or secret to create
 
 - **The planner lists them first.** Its prompt says so: before it splits a plan, it lists what the plan needs that an agent cannot do, and creates **one ticket per item**, titled `Operator: <what>`, with the operator label as its only label and a body that says what to do and how to verify it. It makes every worker ticket that needs the item depend on it (the forge's own dependencies).
 - **A worker that finds such a need** does not retry. If no open operator ticket covers it, it creates one the same way, makes its own ticket depend on it, comments once and finishes.
-- **ForgeHands starts no run on an operator ticket**, whatever route label it also carries. The first time it sees the ticket (a label event, or the worker's run that created it) it sends one notification of kind `handover` (subject "needs an operator"), and keeps the ticket until it is closed.
+- **ForgeHands starts no run on an operator ticket**, whatever route label it also carries, also when the label came while the ticket waited (see [A label that stops a waiting ticket](#a-label-that-stops-a-waiting-ticket)). The first time it sees the ticket (a label event, or the worker's run that created it) it sends one notification of kind `handover` (subject "needs an operator"), and keeps the ticket until it is closed.
 - **`/status.json` lists it** in `waiting_for_human` with `reason: "operator_prerequisite"` and the ticket's `title`, and `/status` shows it there as well.
 - **The daily digest lists it** in the **Operator inbox** section, marked as an operator prerequisite (`operator_prerequisite`) with its issue link and age, next to unanswered agent questions marked as a question (`operator_question`). Both kinds are interleaved oldest first and the section leads the digest; inbox discovery does not depend on PR reminders, and an inbox entry alone can send the digest. Only an exact standalone `Operator question:` comment from a verified agent counts as a question, and only a later comment from `HUMAN_LOGIN` answers it; old phrase-only comments are not recognized. A ticket leaves the inbox after a successful scan shows it closed or without `OPERATOR_LABEL`.
 - **A worker run that ends with an open operator ticket as a dependency waits** (status `waiting`, `waiting for #n`). It is not a hand-back and not a `no_delivery`: no comment of ForgeHands, no escalation, no second run. The dependent tickets start as usual once the operator ticket is closed (the dependency path of [Epics and the order of sub-issues](#epics-and-the-order-of-sub-issues)).
 - **The ticket watchdog** ([stalled tickets](#stalled-tickets-the-ticket-watchdog)) does not touch a ticket that waits for an open operator ticket; its stall record, if it had one, goes.
 - **Limits.** The operator label is read from the events ForgeHands gets: a label that is removed by hand stays listed until the ticket is closed. Agents can set a dependency on Forgejo and Gitea only; on GitLab the planner and the worker write the ticket number into the body and comment, and ForgeHands cannot hold the worker back on its own.
+
+### A label that stops a waiting ticket
+
+A ticket can wait for days: for a dependency, a file or a free slot. Right before a run on an issue route starts, ForgeHands reads the labels of the ticket again.
+
+- **`HOLD_LABEL` or `OPERATOR_LABEL` is on:** the run does not start, whoever asked for it.
+- **`BLOCKED_LABEL` is on:** the run does not start when the label came after the event that asked for it. A run asked for on a ticket that was blocked already (your comment, a scope approval, a route label you set) starts as before. A retry of a decision (`DECISION_INBOX`) has its own, stricter check.
+- **The labels cannot be read:** the run does not start yet.
+
+The run stays in the queue, and the labels are read again a minute later, so taking the label off is enough to start it. The status page says `queued: held: label ai:hold is on`, and other tickets start as usual. With `WAIT_FOR_SAME_FILES` a newer ticket still waits for a held older one that names the same files. A run that is going on already is not stopped, and neither are runs on a pull request (reviews, fix rounds) or the review of an epic.
 
 ### Epics and the order of sub-issues
 

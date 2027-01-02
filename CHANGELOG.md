@@ -39,6 +39,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Fixed
 
+- **A held ticket no longer starts when its dependency closes.** The labels are read again right before a run on a ticket starts: `ai:hold`, `needs:operator` or an `ai:blocked` put on in the meantime keeps it in the queue until the label is off.
 - **A revert merged into a release branch is seen.** A push to `release/<major>.<minor>` now reads the reverts merged into that same branch, so the merge they undid is counted as reverted and its ticket is reopened; a revert into the default branch is not read from a release push, and a release push closes no other ticket.
 - **A queued decision retry is checked again before it starts.** A retry that was queued by an answer is refused at start when its issue gets `ai:hold`, its branch head moves, or its block is not the one its own hand-back comment names; the refused run waits and other queued tickets still start. The audit of a control answer is confirmed only by its exact text, not by its marker.
 - **A decision answer is checked again after its forge reads.** A retry whose deadline passes, or whose hand-back job is replaced, while ForgeHands reads the branch and the issue is refused before it is written: an expired decision applies no option, and a replaced job is not resolved.

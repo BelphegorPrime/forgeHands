@@ -942,6 +942,8 @@ export interface Job {
   /** Highest cost observed in the current conversation. */
   cost_seen?: number;
   next_try?: number;
+  /** The label of the ticket that keeps this queued job from starting, or `unreadable`. See agent/ticket-hold.ts. */
+  held_by?: string;
   retry_at?: number;
   rate_limited?: number;
   provider_fallbacks?: number; // runs moved to the fallback route because the own tier's provider failed (PROVIDER_FALLBACK_HOLD_MS)
