@@ -310,6 +310,8 @@ export interface DirectConfig extends BaseConfig {
   verdictSource: VerdictSource;
   /** REVIEWER_FAMILY_POLICY: off (default), preferred (report an unknown or same family) or required (hold the run on it). See agent/reviewer-family.ts. */
   reviewerFamilyPolicy?: ReviewerFamilyPolicy;
+  /** REPO_CONTRACT_GATE: the merge gate also applies `.forgehands/contract.yaml` of the base branch. Off by default. See agent/contract-gate.ts. */
+  repoContractGate?: boolean;
   /** REQUIRED_APPROVALS: how many distinct reviewers must approve the head commit (review and both). */
   requiredApprovals: number;
   approvalGraceMs: number;
