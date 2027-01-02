@@ -234,6 +234,7 @@ test('a fake forge drives the dispatcher: dependencies hold a job back, a closed
   const forge = fakeForge({
     dependencies: () => (blocker.state === 'open' ? [blocker] : []),
     blocks: [{ number: 12, state: 'open', labels: [] }],
+    getIssue: { number: 12, state: 'open', labels: [] },
   });
   const send = async () => {
     throw new Error('nothing may go over HTTP: the forge is the fake');
@@ -251,12 +252,14 @@ test('a fake forge drives the dispatcher: dependencies hold a job back, a closed
   await dispatcher.tick();
   // The last two reads are the looks the dispatcher takes before it starts a worker: the early guard on the
   // picked job and the late guard just before the conversation (both see dependencies added after queueing).
+  // The labels are read in between: a hold put on while the ticket waited stops the start (#1783).
   // The worker's reviews and comments are read once before its conversation starts (#1638).
   assert.deepEqual(forge.calls, [
     'dependencies(12)',
     'blocks(11)',
     'dependencies(12)',
     'dependencies(12)',
+    'getIssue(12)',
     'listComments(12, 100, issue)',
     'dependencies(12)',
   ]);

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { isOperatorTicket, isPlannerRoute, operatorPlannerLines, operatorWorkerLines } from '#src/agent/operator.js';
 import { buildPrompt, OPERATOR_QUESTION_MARKER } from '#src/agent/prompt.js';
+import { buildQueue } from '#src/agent/queue.js';
 import { loadConfig } from '#src/config.js';
 import { Notifier } from '#src/notify/index.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
@@ -469,4 +470,105 @@ test('the ticket watchdog leaves a ticket that waits for an open operator ticket
     'the stall record goes: the ticket waits for the operator',
   );
   assert.equal(t.dispatcher.operatorWaiting().length, 1, 'the operator ticket stays listed');
+});
+
+// #1783: the labels of a ticket are read again right before its run starts, since it may have waited for days since its event came in.
+async function waitingTicket() {
+  const t = await build();
+  world.issues[60] = { labels: ['ai:ready'] };
+  world.deps[60] = [61];
+  world.blocks[61] = [60];
+  await t.dispatcher.enqueue(event('ai:ready', 60));
+  await t.dispatcher.tick();
+  const [job] = t.jobs.list();
+  assert.equal(job.status, 'waiting');
+  const release = async () => {
+    world.closed.add(61);
+    await t.dispatcher.onClosed(closedEvent(61));
+    await t.dispatcher.tick();
+  };
+  const stateOf = () => buildStatus({ config: t.config, jobs: t.jobs, now: clock }).issues[0].state;
+  return { ...t, job, release, stateOf };
+}
+
+for (const stop of ['ai:hold', 'needs:operator', 'ai:blocked'])
+  test(
+    'a waiting ticket that got ' + stop + ' does not start when its dependency closes, only once the label is off',
+    async () => {
+      const t = await waitingTicket();
+      world.issues[60].labels = ['ai:ready', stop];
+      await t.release();
+      assert.equal(t.starts().length, 0);
+      assert.equal(t.job.status, 'queued');
+      assert.equal(t.stateOf(), 'queued: held: label ' + stop + ' is on');
+      assert.equal(
+        buildQueue(t.dispatcher, repo, clock).startable.length,
+        0,
+        'the queue does not offer a held ticket as startable',
+      );
+
+      const reads = () => world.calls.filter((call) => call.path === API + '/issues/60').length;
+      const before = reads();
+      await t.dispatcher.tick();
+      assert.equal(reads(), before, 'the labels are read once a minute, not at every pass');
+
+      // The hold is in the ledger, so a restart keeps it.
+      await t.jobs.persist(clock);
+      const again = new JobStore(t.jobs.file);
+      await again.load();
+      assert.equal(again.list()[0].held_by, stop);
+
+      world.issues[60].labels = ['ai:ready'];
+      clock += 60_000;
+      await t.dispatcher.tick();
+      assert.equal(t.starts().length, 1);
+      assert.equal(t.job.held_by, undefined);
+      assert.doesNotMatch(t.stateOf(), /held/);
+    },
+  );
+
+test('a run asked for on a ticket that was blocked already starts over that block, but not over a hold', async () => {
+  const t = await build();
+  const blocked = (number) => {
+    const asked = event('ai:ready', number);
+    asked.issue.labels = ['ai:ready', 'ai:blocked'];
+    return asked;
+  };
+  world.issues[62] = { labels: ['ai:ready', 'ai:blocked'] };
+  world.issues[63] = { labels: ['ai:ready', 'ai:blocked', 'ai:hold'] };
+  await t.dispatcher.enqueue(blocked(62));
+  await t.dispatcher.enqueue(blocked(63));
+  await t.dispatcher.tick();
+  assert.deepEqual(
+    t.jobs.list().map((job) => job.status),
+    ['running', 'queued'],
+  );
+});
+
+test('a held ticket does not stop a newer one from starting, and labels that cannot be read hold the start', async () => {
+  const t = await build();
+  world.issues[64] = { labels: ['ai:ready', 'ai:hold'] };
+  world.issues[65] = { labels: ['ai:ready'] };
+  await t.dispatcher.enqueue(event('ai:ready', 64));
+  await t.dispatcher.enqueue(event('ai:ready', 65));
+  await t.dispatcher.tick();
+  assert.deepEqual(
+    t.jobs.list().map((job) => job.status),
+    ['queued', 'running'],
+  );
+
+  const send = world.send;
+  let down = true;
+  world.issues[66] = { labels: ['ai:ready'] };
+  world.send = (url, request) =>
+    down && String(url).endsWith('/issues/66') ? Promise.resolve({ ok: false, status: 503 }) : send(url, request);
+  await t.dispatcher.enqueue(event('ai:ready', 66));
+  await t.dispatcher.tick();
+  const job = t.jobs.list().at(-1);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.held_by, 'unreadable');
+  down = false;
+  clock += 60_000;
+  await t.dispatcher.tick();
+  assert.equal(job.status, 'running');
 });

@@ -55,7 +55,8 @@ function fakeApi() {
         ok: forgejoStatus === 200,
         status: forgejoStatus,
         json: async () => ({
-          labels: [{ name: 'ai:approved' }, { name: 'ai:blocked' }],
+          // The labels are those of a pull request; a ticket that carried the blocked label would not start.
+          labels: /\/issues\/\d+$/.test(pathname) ? [] : [{ name: 'ai:approved' }, { name: 'ai:blocked' }],
           state: 'open',
           merged: false,
           head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },

@@ -16,6 +16,12 @@ Nothing changes unless `openHands.repositoryCredentials` is in `config.yaml`. If
 
 **What to do.** For each repository you enroll in `openHands.repositoryCredentials`, add `owner/repo: default` under the top-level `repositoryInstances` map using its canonical lowercase `owner/repo` key, check that the `default` instance matches the active forge URL and kind, and restart ForgeHands. Repositories that are not enrolled need no action. The disposable real-credential verification remains tracked in #1671.
 
+## Unreleased: `ai:hold` and `needs:operator` stop a waiting ticket
+
+ForgeHands now reads the labels of a ticket right before its run starts. `HOLD_LABEL` (`ai:hold`) or `OPERATOR_LABEL` (`needs:operator`) on a ticket keeps the run in the queue until the label is off. Before, a ticket that waited for a dependency started when that dependency closed, whatever its labels were by then. `BLOCKED_LABEL` stops it too when it was put on after the run was asked for.
+
+**What to do.** Look for open tickets that carry `ai:hold` together with a route label: they used to start and now wait. Take `ai:hold` off the ones that should run.
+
 ## Unreleased: the ticket watchdog ends in `ai:needs-human`
 
 A ticket whose runs end three times in a row without a comment and without a pull request is now labelled `ai:needs-human` (`NEEDS_HUMAN_RUNS`, default 3; the label is `NEEDS_HUMAN_LABEL`, default `ai:needs-human`). Before, the second stall set `ai:blocked`; that no longer happens. A ticket the watchdog blocked before the upgrade keeps its `ai:blocked` until a person takes it off. Check your label filters and dashboards for `ai:blocked` on stalled tickets. To release a ticket that carries `ai:needs-human`, take the label off; the count then starts again. `NEEDS_HUMAN_RUNS=0` keeps the watchdog from labelling anything: a stalled ticket is started once more and then left alone. Labels set by hand (`ai:blocked`, `ai:hold`) are never changed by the watchdog.

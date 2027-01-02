@@ -68,6 +68,7 @@ import type { RunHistory } from './run-history.ts';
 import { parentHistoryContext } from './run-history-parent.ts';
 import { MAX_ATTEMPTS, RECENT_STARTS, RETRY_BASE_MS, ROUND_KINDS } from './run-states.ts';
 import type { SecurityReview } from './security-review.ts';
+import { HELD_CHECK_MS, holdingLabel, LABELS_UNREADABLE } from './ticket-hold.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
 import type { Workspace } from './workspace.ts';
 
@@ -776,6 +777,38 @@ export class Scheduler {
     return 'waiting';
   }
 
+  // HOLD_LABEL, OPERATOR_LABEL or a later BLOCKED_LABEL on the ticket: the job stays queued and the labels are read again a minute later.
+  // Labels that cannot be read hold it as well, since a run over a stop is worse than one that starts late.
+  private async heldByLabel(job: Job, now: number): Promise<'clear' | 'changed' | 'same'> {
+    const { config, forge, logger } = this.host;
+    if (
+      config.routes.get(job.label)?.kind !== 'issue' ||
+      job.event.pull_request ||
+      job.event.ci ||
+      job.event.bot ||
+      !config.forgeAccess
+    )
+      return 'clear';
+    let held: string | null;
+    try {
+      const issue = await forge.getIssue(job.event.repository.full_name, job.event.issue.number);
+      const labels = (Array.isArray(issue?.labels) ? issue.labels : []).map((label: Json) => String(label?.name));
+      held = holdingLabel(job, labels, config);
+    } catch (error) {
+      held = LABELS_UNREADABLE;
+      logger.error(job.key + ': could not read the labels before the start:', error.message);
+    }
+    if (held === null) {
+      delete job.held_by;
+      return 'clear';
+    }
+    job.next_try = now + HELD_CHECK_MS;
+    if (job.held_by === held) return 'same';
+    job.held_by = held;
+    if (held !== LABELS_UNREADABLE) logger.error(job.key + ' waits: the ticket carries ' + held);
+    return 'changed';
+  }
+
   // The issue a run's history is filed under, matching RunWatcher.captureHistory: a main-red event carries the pull request number in its
   // synthetic issue, so only the exact recorded merge identifies the ticket.
   private historyIssueOf(job: Job): number {
@@ -962,6 +995,8 @@ export class Scheduler {
     // Dependencies are looked at when the job is queued, but an edge may be added afterwards (a ticket labelled before its dependencies were
     // set): look again before a worker starts, so that the order the edges give is kept.
     if ((await this.deferOnOpenDependencies(job)) !== 'clear') return true;
+    const held = await this.heldByLabel(job, now);
+    if (held !== 'clear') return held === 'changed';
     // WAIT_FOR_SAME_FILES: an older ticket or pull request that changes the same files goes first.
     if (
       this.host.config.waitForSameFiles &&

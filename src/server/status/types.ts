@@ -30,7 +30,7 @@ export interface IssueRunUsage extends UsageBreakdown {
   by_kind: Record<string, UsageBreakdown>;
 }
 
-// A type alias, not an interface: it carries the internal fields `created` and `infra_wait`, which buildStatus strips, so it is not the published Run schema.
+// A type alias, not an interface: it carries the internal fields `created`, `infra_wait` and `held_by`, which buildStatus strips, so it is not the published Run schema.
 export type Run = {
   label: string;
   kind: string;
@@ -41,6 +41,7 @@ export type Run = {
   result: string | undefined;
   conversation: null;
   infra_wait: boolean;
+  held_by: string | undefined;
   pr: number | null;
   started: string | null;
   finished: string | null;
@@ -191,7 +192,7 @@ export interface Status {
     blocked_by_epic_gaps: number[];
     merge_decision?: { reason: string; at: string };
     closed?: true;
-    runs: Omit<Run, 'created' | 'infra_wait'>[];
+    runs: Omit<Run, 'created' | 'infra_wait' | 'held_by'>[];
     // The ticket's totals over every job, including unclassified and dry ones; the kind breakdown and the run counts stay additive.
     usage?: IssueRunUsage;
     // Totals of the classified runs only, by the role their configured route plays; omitted when no run has a role.
