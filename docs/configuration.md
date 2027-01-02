@@ -74,9 +74,12 @@ not YAML. The migration does not copy credential-bearing endpoint URLs.
 
 The example below is the opt-in syntax for dedicated repository-role
 credentials and the explicit instance binding an enrolled repository needs to
-start. ForgeHands reads both from the mounted file only and validates them at
-start: an invalid mapping stops the start and names the entry and role, never the
-value. An enrolled repository's conversations get only the dedicated credential of
+start. ForgeHands reads both from the mounted file only. It validates
+`openHands.repositoryCredentials` at start: an invalid credential mapping stops
+the start and names the entry and role, never the value. `repositoryInstances`
+is loaded at start and checked by the enrolled-job gate below, which holds the
+start with a fixed reason phrase instead of stopping service startup. An
+enrolled repository's conversations get only the dedicated credential of
 their role (see [Repository-role credentials](../README.md#repository-role-credentials-opt-in)),
 and a start without one is held. Both maps are restart-only: a saved change to
 either is refused until the next start. Neither has an environment override.
@@ -112,14 +115,17 @@ the instance name. Today the only supported value is exactly `default`: the
 `default`, and its URL and forge kind must match the active forge
 (`forgeAccess.url` and the configured forge). A missing, ambiguous, unknown or
 non-`default` binding, or a `default` instance whose URL or kind does not match,
-holds every start of that repository with a fixed reason phrase, before any
-broker grant or OpenHands request; the logged phrase never contains a credential
-or a binding value. Enrollment in `openHands.repositoryCredentials` does not bind
-the repository to an instance or grant it a start; the `repositoryInstances`
-entry is separate and explicit. The verified bound URL is the one sent as
-`FORGEJO_URL` and used for the enrolled prompt's authenticated clone target.
-Non-default routing is not supported and production repositories should not be
-enrolled yet.
+holds every ordinary enrolled conversation start of that repository before any
+broker grant or OpenHands request, with a fixed reason phrase; the logged phrase
+never contains a credential or a binding value. The isolated release
+preparation branch of a held release runs before this binding gate (see
+[Repository-role credentials](../README.md#repository-role-credentials-opt-in)),
+so a release still prepares and reconciles as before. Enrollment in
+`openHands.repositoryCredentials` does not bind the repository to an instance or
+grant it a start; the `repositoryInstances` entry is separate and explicit. The
+verified bound URL is the one sent as `FORGEJO_URL` and used for the enrolled
+prompt's authenticated clone target. Non-default routing is not supported and
+production repositories should not be enrolled yet.
 
 The exact roles are `worker`, `reviewer`, `managedReviewer` and `reader`. The
 `reader` role is the clone and read identity: it is decoded as its own credential
