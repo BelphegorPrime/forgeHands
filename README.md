@@ -1077,7 +1077,7 @@ A retry is logged at `info` level as the method and the HTTP status, never with 
 
 ### Repository-role credentials (opt-in)
 
-A repository listed in `openHands.repositoryCredentials` (the trusted config file only) gets its conversations' secrets from that policy and from nothing else. A start is judged from the trusted route kind: an ordinary execution and a fix round of a pull request (`pull_request`) are the `worker` role, a review of a green head (`ci_success`) is `reviewer`, and a managed Epic review is `managedReviewer`. Any other run (a planner, a CI fix, a conflict, a sensitive review, a release) has no role yet, so it is held. A fallback route must keep the role of the original route, or the start is held.
+A repository listed in `openHands.repositoryCredentials` (the trusted config file only) gets its conversations' secrets from that policy and from nothing else. A start is judged from the trusted route kind: an ordinary execution, a fix round of a pull request (`pull_request`), a CI-failure round (`ci_failure`) and a conflict round (`conflict`) are the `worker` role, a review of a green head (`ci_success`) is `reviewer`, and a managed Epic review is `managedReviewer`. Any other run (a planner, a sensitive review, a release) has no role yet, so it is held. A fallback route must keep the role of the original route, or the start is held.
 
 The `reader` role is the clone and read identity, kept apart from the write identities. It is decoded and checked like the others (its value must differ from every other role's and from every reserved secret), but no run takes it yet, so an enrolled start never sends it and no publisher or control secret reaches a worker through it.
 
