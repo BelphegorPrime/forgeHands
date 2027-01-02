@@ -377,3 +377,169 @@ test('a live edit of the policy is refused as restart-only and the running polic
     value: 'fixture-worker-token-0001',
   });
 });
+
+const instanceSecrets = {
+  ALPHA_TOKEN: 'fixture-alpha-token-0001',
+  ALPHA_SECRET: 'fixture-alpha-webhook-0001',
+  BETA_TOKEN: 'fixture-beta-token-0002',
+  BETA_SECRET: 'fixture-beta-webhook-0002',
+};
+const instanceForgeList = [
+  {
+    name: 'default',
+    kind: 'forgejo',
+    url: 'https://alpha.example',
+    tokenEnv: 'ALPHA_TOKEN',
+    webhookSecretEnv: 'ALPHA_SECRET',
+  },
+  { name: 'beta', kind: 'gitea', url: 'https://beta.example', tokenEnv: 'BETA_TOKEN', webhookSecretEnv: 'BETA_SECRET' },
+];
+
+function instanceDocument(repositoryInstances?: unknown) {
+  return stringify({
+    version: 1,
+    forges: instanceForgeList,
+    forge: { allowedRepos: ['owner/test'] },
+    openHands: { apiUrl: 'http://127.0.0.1:9', routes },
+    ...(repositoryInstances === undefined ? {} : { repositoryInstances }),
+  });
+}
+
+test('repository-instance bindings are read from the mounted file with only names, URLs and kinds in the snapshot', async (t) => {
+  const { file, env } = await fixture(t);
+  await writeFile(
+    file,
+    instanceDocument({
+      'owner/test': 'default',
+      'owner/other': 'beta',
+      'owner/null': null,
+      'owner/list': ['default', 'beta'],
+      'owner/map': { name: 'default' },
+      'owner/empty': '',
+      'owner/exact': 'Default',
+      'Owner/Default': 'default',
+      'Owner/Case': 'default',
+      ' owner/space ': 'default',
+      'owner/collide': 'default',
+      'Owner/Collide': 'beta',
+      ' owner/collide2 ': 'beta',
+      'owner/collide2': 'default',
+      'owner/separator': 'default',
+      'owner / separator': 'beta',
+      'owner / separator2': 'beta',
+      'owner/separator2': 'default',
+      'owner/separator3': 'default',
+      'owner/ separator3': 'beta',
+    }),
+  );
+  const runtime = createForgeHandsServices({ ...env, ...instanceSecrets });
+  const routing = runtime.config.repositoryInstanceRouting;
+  assert.ok(routing);
+  assert.equal(routing.bindings.get('owner/test'), 'default');
+  assert.equal(routing.bindings.get('owner/other'), 'beta');
+  // Exact names are not normalized into a configured instance.
+  assert.equal(routing.bindings.get('owner/exact'), 'Default');
+  assert.equal(routing.bindings.get('owner/null'), null);
+  assert.equal(routing.bindings.get('owner/list'), null);
+  assert.equal(routing.bindings.get('owner/map'), null);
+  assert.equal(routing.bindings.get('owner/empty'), null);
+  // Case and whitespace variants never grant a binding; a collision makes the repository ambiguous in either order.
+  assert.equal(routing.bindings.get('owner/default'), null);
+  assert.equal(routing.bindings.get('owner/case'), null);
+  assert.equal(routing.bindings.get('owner/space'), null);
+  assert.equal(routing.bindings.get('owner/collide'), null);
+  assert.equal(routing.bindings.get('owner/collide2'), null);
+  // Whitespace around the owner/repo separator collides in either order too, and never grants its own binding.
+  assert.equal(routing.bindings.get('owner/separator'), null);
+  assert.equal(routing.bindings.get('owner/separator2'), null);
+  assert.equal(routing.bindings.get('owner/separator3'), null);
+  assert.equal(routing.bindings.has('owner / separator'), false);
+  assert.equal(routing.bindings.has('owner/ separator3'), false);
+  assert.equal(routing.bindings.has('owner/missing'), false);
+  assert.equal(routing.bindings.size, 15);
+  assert.deepEqual(routing.instances.get('default'), { url: 'https://alpha.example', kind: 'forgejo' });
+  assert.deepEqual(routing.instances.get('beta'), { url: 'https://beta.example', kind: 'gitea' });
+  for (const instance of routing.instances.values()) assert.deepEqual(Object.keys(instance).sort(), ['kind', 'url']);
+  const sentence = JSON.stringify([...routing.instances]);
+  for (const secret of [...Object.values(instanceSecrets), ...Object.values(secrets)]) assert(!sentence.includes(secret));
+});
+
+test('a missing or invalid repository-instance map grants no bindings and an environment copy is ignored', async (t) => {
+  const { file, env } = await fixture(t);
+  const configured = { ...env, ...instanceSecrets, REPOSITORY_INSTANCES: '{"owner/test":"default"}' };
+  await writeFile(file, instanceDocument());
+  const missing = createForgeHandsServices(configured);
+  assert.equal(missing.config.repositoryInstanceRouting?.bindings.size, 0);
+  assert.equal(missing.config.repositoryInstanceRouting?.instances.get('default')?.url, 'https://alpha.example');
+  for (const invalid of [['owner/test'], 'owner/test', 42, null]) {
+    await writeFile(file, instanceDocument(invalid));
+    const runtime = createForgeHandsServices(configured);
+    assert.equal(runtime.config.repositoryInstanceRouting?.bindings.size, 0);
+  }
+});
+
+test('repository-instance bindings keep the yaml reader refusals for duplicate keys, aliases and custom tags', async (t) => {
+  const { file, env } = await fixture(t);
+  const header = 'version: 1\nforge:\n  allowedRepos: [owner/test]\nopenHands:\n  apiUrl: http://127.0.0.1:9\n';
+  for (const contents of [
+    header + 'repositoryInstances:\n  owner/test: default\n  owner/test: beta\n',
+    header + 'repositoryInstances:\n  owner/test: &i default\n  owner/other: *i\n',
+    header + 'repositoryInstances:\n  owner/test: !!custom default\n',
+  ]) {
+    await writeFile(file, contents);
+    assert.throws(() => createForgeHandsServices({ ...env, ...apiSettings }), /without duplicate keys, aliases or custom tags/);
+  }
+});
+
+test('a live edit of the repository-instance bindings is refused as restart-only without logging the bindings', {
+  timeout: 10000,
+}, async (t) => {
+  const { dir, file, env } = await fixture(t);
+  await writeFile(file, instanceDocument({ 'owner/test': 'default' }));
+  const runtime = createForgeHandsServices({ ...env, ...instanceSecrets });
+  const before = runtime.config.repositoryInstanceRouting;
+  const logs: string[] = [];
+  t.after(runtime.watchConfig((message) => logs.push(message)));
+  const temp = join(dir, 'config.next');
+  await writeFile(temp, instanceDocument({ 'owner/test': 'beta', 'owner/other': 'default' }));
+  await rename(temp, file);
+  for (let n = 0; n < 32 && !logs.some((line) => line.includes('restart-only')); n++) await sleep(80);
+  assert.ok(logs.some((line) => line.includes('restart-only')));
+  assert.equal(runtime.config.repositoryInstanceRouting, before);
+  assert.equal(before?.bindings.get('owner/test'), 'default');
+  for (const line of logs) {
+    assert(!line.includes('owner/test'));
+    assert(!line.includes('owner/other'));
+    assert(!line.includes('beta'));
+  }
+});
+
+test('a live edit from .inf to null in the repository-instance bindings beside a live setting edit is refused', {
+  timeout: 10000,
+}, async (t) => {
+  const { dir, file, env } = await fixture(t);
+  await writeFile(file, instanceDocument({ 'owner/test': Infinity }));
+  const runtime = createForgeHandsServices({ ...env, ...instanceSecrets });
+  const before = runtime.config.repositoryInstanceRouting;
+  const logs: string[] = [];
+  t.after(runtime.watchConfig((message) => logs.push(message)));
+  const temp = join(dir, 'config.next');
+  await writeFile(
+    temp,
+    stringify({
+      version: 1,
+      forges: instanceForgeList,
+      forge: { allowedRepos: ['owner/test'] },
+      openHands: { apiUrl: 'http://127.0.0.1:9', routes },
+      scheduler: { maxConcurrent: 2 },
+      repositoryInstances: { 'owner/test': null },
+    }),
+  );
+  await rename(temp, file);
+  for (let n = 0; n < 32 && !logs.some((line) => line.includes('restart-only')); n++) await sleep(80);
+  assert.ok(logs.some((line) => line.includes('restart-only')));
+  assert(!logs.some((line) => line.includes('live settings reloaded')));
+  assert.equal(runtime.config.repositoryInstanceRouting, before);
+  assert.equal(runtime.config.maxConcurrent, 4);
+  for (const line of logs) assert(!line.includes('owner/test'));
+});
