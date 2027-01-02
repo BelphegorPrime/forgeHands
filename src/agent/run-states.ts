@@ -57,6 +57,18 @@ const decodeUsageNumber: Decoder<number> = (value) => {
   return { ok: true, value };
 };
 
+// The token records of one usage entry: OpenHands (agent-canvas) keeps the running totals per LLM in accumulated_token_usage and may leave
+// the per-call list empty; the per-call list is summed only when no totals are there (older versions).
+function entryTokenRecords(entry: Json): Json[] {
+  const accumulated = entry?.accumulated_token_usage;
+  if (accumulated && typeof accumulated === 'object') return [accumulated];
+  return Array.isArray(entry?.token_usages) ? (entry.token_usages as Json[]) : [];
+}
+
+function hasValidTokenCounter(call: Json): boolean {
+  return TOKEN_FIELDS.some((field) => decodeUsageNumber(call?.[field + '_tokens']).ok);
+}
+
 // Tokens of a conversation (stats.usage_to_metrics: one entry per usage id, each with its LLM calls in token_usages), summed per observed key:
 // only finite nonnegative numbers count, and a field nobody reported stays absent. Null when no field was observed at all.
 export function tokenUsage(data: Json): TokenTotals | null {
@@ -69,29 +81,23 @@ export function tokenUsage(data: Json): TokenTotals | null {
       if (counter.ok) totals[field] = (totals[field] ?? 0) + counter.value;
     }
   };
-  for (const entry of Object.values(usage) as Json[]) {
-    // OpenHands (agent-canvas) keeps the running totals per LLM in accumulated_token_usage and may leave the per-call list empty;
-    // the per-call list is summed only when no totals are there (older versions).
-    const accumulated = entry?.accumulated_token_usage;
-    if (accumulated && typeof accumulated === 'object') add(accumulated);
-    else for (const call of Array.isArray(entry?.token_usages) ? (entry.token_usages as Json[]) : []) add(call);
-  }
+  for (const entry of Object.values(usage) as Json[]) for (const call of entryTokenRecords(entry)) add(call);
   // Nothing observed is unknown, not zero.
   return Object.keys(totals).length ? totals : null;
 }
-// Accumulated LLM cost (USD) of a conversation, summed over valid usage metrics.
+// Accumulated LLM cost (USD) of a conversation: only a cost whose own stats entry carries valid tokens counts, and only when exactly one
+// entry qualifies, because the ledger keeps one scalar and no amount stands for a read with several. Never summed, rounded or given a currency.
 export function conversationCost(data: Json): number | null {
   const usage = data?.stats?.usage_to_metrics;
   if (!usage || typeof usage !== 'object') return null;
-  let total = 0;
-  let found = false;
+  let cost: number | null = null;
   for (const entry of Object.values(usage) as Json[]) {
-    const cost = decodeUsageNumber(entry?.accumulated_cost);
-    if (!cost.ok) continue;
-    total += cost.value;
-    found = true;
+    const observed = decodeUsageNumber(entry?.accumulated_cost);
+    if (!observed.ok || !entryTokenRecords(entry).some(hasValidTokenCounter)) continue;
+    if (cost !== null) return null;
+    cost = observed.value;
   }
-  return found ? total : null;
+  return cost;
 }
 
 // The idle line: how many waiting jobs wait for what (see Dispatcher.reportIdle). `could_start` is only named when it is not 0.

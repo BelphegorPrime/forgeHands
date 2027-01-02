@@ -89,7 +89,14 @@ export function fakeApi() {
       json: async () => ({
         execution_status: ctx.states[id] || 'running',
         metrics: null,
-        stats: { usage_to_metrics: { default: { accumulated_cost: ctx.costs[id] || 0 } } },
+        stats: {
+          usage_to_metrics: {
+            default: {
+              accumulated_token_usage: { prompt_tokens: 0 },
+              accumulated_cost: ctx.costs[id] || 0,
+            },
+          },
+        },
       }),
     };
   };
