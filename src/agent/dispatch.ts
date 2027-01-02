@@ -107,7 +107,8 @@ import { InheritDeps } from './inherit-deps.ts';
 import { LedgerSync } from './ledger-sync.ts';
 import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
-import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
+import { createOpenHandsApi, createOpenHandsBackend, type OpenHandsApi } from './openhands.ts';
+import type { ExecutionBackend } from './execution-backend.ts';
 import type { OperatorEntry } from './operator.ts';
 import { OperatorInbox } from './operator-inbox.ts';
 import { OperatorInboxRefresh } from './operator-inbox-refresh.ts';
@@ -151,6 +152,8 @@ export class Dispatcher {
   transport: ReturnType<typeof createTransport>;
   dry: DryLog;
   private readonly openhands: OpenHandsApi;
+  // The execution port: orchestration reaches the agent backend through it, and the OpenHands adapter is the only one today.
+  readonly backend: ExecutionBackend;
   reminder: Reminder;
   notifier: Notifier;
   /** The trace wrapper the webhook and dispatch spans go through; off unless an OTLP endpoint is configured. */
@@ -314,6 +317,10 @@ export class Dispatcher {
     this.lastStart = now();
     this.dry = new DryLog(logger);
     this.openhands = createOpenHandsApi(() => ({ config: this.config, send: this.send, dry: this.dry }));
+    // Through the public api method, so every call still passes the same method (and anything that wraps it) as before the port.
+    this.backend = createOpenHandsBackend((method, path, body, repository, timeoutMs, traceparent) =>
+      this.api(method, path, body, repository, timeoutMs, traceparent),
+    );
     this.transport = createTransport(config, send, this.dry);
     this.forge = createForge(config, (repository, method, path, body, maxBytes, readPaging) =>
       this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readPaging),
@@ -1128,14 +1135,8 @@ export class Dispatcher {
   // One message into a conversation, without a run call (run: false). Throws when OpenHands does not take it (HTTP status in the message) or the call
   // times out; shared by resume (the normal timeout) and the nudge (its own, longer timeout, see nudgeIfNoBranch).
   async sendMessage(job: Job, text: string, timeoutMs?: number): Promise<void> {
-    const response = await this.api(
-      'POST',
-      '/api/conversations/' + encodeURIComponent(job.conversation_id!) + '/events',
-      { role: 'user', content: [{ type: 'text', text }], run: false },
-      job.event.repository.full_name,
-      timeoutMs,
-    );
-    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const sent = await this.backend.sendMessage(job.conversation_id!, text, job.event.repository.full_name, timeoutMs);
+    if (!sent.ok) throw new Error('HTTP ' + sent.httpStatus);
   }
 
   // Whether a branch exists in the forge. A missing branch is HTTP 404 (false); any other failure throws, so that the caller treats it as unknown.

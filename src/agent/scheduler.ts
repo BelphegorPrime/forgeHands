@@ -41,6 +41,7 @@ import type { CloneBreaker } from './clone-breaker.ts';
 import { controlBlocks } from './control.ts';
 import { activeLimitOverride, activeRuntimeLimits, type LimitOverrides } from './control-limits.ts';
 import type { DeliveryCheck } from './delivery.ts';
+import type { ExecutionBackend } from './execution-backend.ts';
 import { verifyReviewerIdentity } from './epic-reviewer-identity.ts';
 import { credentialRoleOf, enrolledStartSecrets, managedReviewerSecrets } from './epic-reviewer-start.ts';
 import { factoryPin, routeWithin, tierAllowed } from './factory-routes.ts';
@@ -189,14 +190,7 @@ export interface SchedulerHost {
   runHistory: Pick<RunHistory, 'publish'>;
   tracing: Tracing;
   takeJobOrigin(job: Job): { context: TraceSpan['context']; enqueuedAt: number } | undefined;
-  api(
-    method: string,
-    path: string,
-    body?: unknown,
-    repository?: string,
-    timeoutMs?: number,
-    traceparent?: string,
-  ): Promise<Response>;
+  backend: ExecutionBackend;
   abandonCloneTrial(owner: string): Promise<boolean>;
   admitCloneTrial(owner: string): Promise<boolean>;
   confirmCloneTrial(owner: string, conversation: string): Promise<boolean>;
@@ -1447,30 +1441,24 @@ export class Scheduler {
       }
       const attempt = traceAttempt();
       jobSpan = attempt.jobSpan;
-      let created: Json;
+      let createdId: string;
       let outcome: 'confirmed' | 'client_error' | 'unconfirmed' = 'unconfirmed';
       const startSpan = this.host.tracing.start('openhands.start', jobSpan.context, this.host.now());
       try {
         postAttempted = true;
-        const response = await this.host.api(
-          'POST',
-          '/api/conversations',
-          body,
-          job.event.repository.full_name,
-          undefined,
-          startSpan.traceparent(),
-        );
-        if (!response.ok) {
+        const started = await this.host.backend.start(body, job.event.repository.full_name, startSpan.traceparent());
+        if (!started.ok) {
+          if (started.failure === 'malformed') throw new Error('response without conversation id');
           // An HTTP answer is a definite refusal except for a timeout (408), where the request may still be running.
-          startRejected = response.status !== 408;
-          if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+          const status = started.httpStatus;
+          startRejected = status !== 408;
+          if (status >= 400 && status < 500 && status !== 408) {
             outcome = 'client_error';
             definitiveProviderStartRejection = true;
           }
-          throw new Error('HTTP ' + response.status);
+          throw new Error('HTTP ' + status);
         }
-        created = (await response.json()) as Json;
-        if (!created?.id) throw new Error('response without conversation id');
+        createdId = started.value.id;
         startSpan.end('started');
         outcome = 'confirmed';
       } catch (error) {
@@ -1484,16 +1472,16 @@ export class Scheduler {
         dispatchOutcomeRecorded = true;
       }
       if (providerTrial) {
-        await this.host.providerBreaker.confirm(effective.tier, job.id, created.id);
+        await this.host.providerBreaker.confirm(effective.tier, job.id, createdId);
         providerConfirmed = true;
       }
       if (trial) {
-        confirmed = await this.host.confirmCloneTrial(job.id, created.id);
+        confirmed = await this.host.confirmCloneTrial(job.id, createdId);
         if (!confirmed) await this.host.abandonCloneTrial(job.id);
       }
       Object.assign(job, {
         status: 'running',
-        conversation_id: created.id,
+        conversation_id: createdId,
         factory: factory && factoryPin(factory),
         started: now,
         error: undefined,
@@ -1539,7 +1527,7 @@ export class Scheduler {
       // Reported cost belongs to the conversation that ended, never to its replacement.
       delete job.cost;
       delete job.cost_seen;
-      this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, created.id, now));
+      this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, createdId, now));
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
       jobSpan.end(attempt.origin ? 'started' : 'recovered_or_internal');
     } catch (error) {
