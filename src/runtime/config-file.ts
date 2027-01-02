@@ -11,6 +11,8 @@ export type ConfigFile = {
   forges?: unknown;
   /** openHands.repositoryCredentials as written; it is never an environment setting, so only this trusted file can supply it. */
   repositoryCredentials?: unknown;
+  /** The top-level repositoryInstances map as written; decodeRepositoryInstanceBindings reads it once the instances are resolved. */
+  repositoryInstances?: unknown;
   /** The factory_profiles section as written; parseFactoryProfiles checks it against the registered workflow checks. */
   factoryProfiles?: unknown;
 };
@@ -118,11 +120,44 @@ export function parseConfigDocument(text: string): ConfigDocument {
   return { ...raw, version: raw.version };
 }
 
+// The canonical lowercase owner/repo shape of the credential policy: a variant key is never folded into a valid one.
+const INSTANCE_REPOSITORY = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
+
+function isCanonicalInstanceRepository(key: string): boolean {
+  if (!INSTANCE_REPOSITORY.test(key)) return false;
+  const [owner, repository] = key.split('/');
+  return owner !== '.' && owner !== '..' && repository !== '.' && repository !== '..';
+}
+
+/**
+ * Reads the trusted repository-to-instance bindings of the mounted file. Only a canonical lowercase `owner/repo` key with one exact
+ * nonempty instance name grants a binding; a malformed or ambiguous entry is null, and a repository without an entry has no binding.
+ * An absent or invalid whole map grants no bindings.
+ */
+export function decodeRepositoryInstanceBindings(raw: unknown): ReadonlyMap<string, string | null> {
+  const bindings = new Map<string, string | null>();
+  if (raw === undefined || !isRecord(raw)) return bindings;
+  for (const [key, value] of Object.entries(raw)) {
+    const repository = key.toLowerCase().trim();
+    if (!isCanonicalInstanceRepository(repository)) continue;
+    // A case or whitespace variant never grants a binding; it collides with its canonical repository and makes it ambiguous.
+    if (key !== repository) {
+      bindings.set(repository, null);
+      continue;
+    }
+    // An earlier variant already made this repository ambiguous, so a later canonical key may not overwrite it.
+    if (bindings.get(repository) === null) continue;
+    bindings.set(repository, typeof value === 'string' && value !== '' ? value : null);
+  }
+  return bindings;
+}
+
 export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
   if (raw.version !== CONFIG_VERSION) throw new Error('FORGEHANDS_CONFIG_FILE requires version: ' + CONFIG_VERSION);
   let dataDirectory: string | undefined;
   let forges: unknown;
   let repositoryCredentials: unknown;
+  let repositoryInstances: unknown;
   let factoryProfiles: unknown;
   const settings: NodeJS.ProcessEnv = Object.create(null);
   for (const [section, group] of Object.entries(raw)) {
@@ -131,6 +166,11 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
     if (section === 'forges') {
       if (!Array.isArray(group)) throw new Error('forges must be a list of forge servers');
       forges = group;
+      continue;
+    }
+    // Repository bindings are a mapping with values, so they are read as a whole and never flattened into an environment setting.
+    if (section === 'repositoryInstances') {
+      repositoryInstances = group;
       continue;
     }
     // Factory profiles are operator policy with lists inside, so they are read as a whole and checked by their own parser.
@@ -163,7 +203,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
       settings[envName] = encoded;
     }
   }
-  return { dataDirectory, settings, forges, repositoryCredentials, factoryProfiles };
+  return { dataDirectory, settings, forges, repositoryCredentials, repositoryInstances, factoryProfiles };
 }
 
 export function readConfigFile(files: FileService, path: string): ConfigFile {

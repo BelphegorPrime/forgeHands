@@ -6,11 +6,11 @@ import { type FileSink, fileSink, stdioSink } from '../logging/sink.ts';
 import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
 import { DeliveryStore } from '../store/delivery-store.ts';
 import { JobStore } from '../store/job-store.ts';
-import type { Config, DirectConfig, Fetch, Logger } from '../types.ts';
+import type { Config, DirectConfig, Fetch, Logger, RepositoryInstanceRouting } from '../types.ts';
 import { DEFAULT_RETRY, DEFAULT_TIMEOUT_MS, resilientFetch } from '../utils/resilient-fetch.ts';
 import { parseFactoryProfiles } from './config/factory-profiles.ts';
 import { loadConfig, type TrustedFileSettings } from './config/load.ts';
-import { type ConfigFile, readConfigFile } from './config-file.ts';
+import { type ConfigFile, decodeRepositoryInstanceBindings, readConfigFile } from './config-file.ts';
 import { Scope, token } from './container.ts';
 import { createCheckRegistry } from './extensions.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
@@ -63,12 +63,22 @@ function configFromFile(
   path: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   file: ConfigFile,
-): { settings: NodeJS.ProcessEnv; trusted: TrustedFileSettings } {
+): {
+  settings: NodeJS.ProcessEnv;
+  trusted: TrustedFileSettings;
+  repositoryInstances: unknown;
+  repositoryInstanceRouting: RepositoryInstanceRouting;
+} {
   const effective: NodeJS.ProcessEnv = Object.assign(Object.create(null), environment, file.settings);
   // Checked here so a bad forges list stops the start (or is refused on reload) and names the entry at fault.
   const forgeInstances: ForgeInstance[] = resolveForgeInstances(file.forges, effective);
   // Checked here like the forges list, so a profile that names an unregistered check stops the start or refuses a reload.
   const factoryProfiles = parseFactoryProfiles(file.factoryProfiles, checkRegistry);
+  // The bindings snapshot carries only what routing reads: names, URLs and kinds, never a token or webhook secret.
+  const repositoryInstanceRouting: RepositoryInstanceRouting = {
+    bindings: decodeRepositoryInstanceBindings(file.repositoryInstances),
+    instances: new Map(forgeInstances.map((instance) => [instance.name, { url: instance.url, kind: instance.kind }])),
+  };
   const legacyPaths = Boolean(environment.DATA_FILE || environment.JOBS_FILE);
   if (file.dataDirectory !== undefined && legacyPaths)
     throw new Error('storage.directory cannot be combined with DATA_FILE or JOBS_FILE');
@@ -80,6 +90,8 @@ function configFromFile(
   return {
     settings: effective,
     trusted: { repositoryCredentials: file.repositoryCredentials, forgeInstances, factoryProfiles },
+    repositoryInstances: file.repositoryInstances,
+    repositoryInstanceRouting,
   };
 }
 
@@ -91,7 +103,9 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
   const fromFile = path && startup ? configFromFile(files, path, environment, startup.file) : null;
   let effective = fromFile?.settings ?? environment;
   let trusted: TrustedFileSettings = fromFile?.trusted ?? {};
+  let repositoryInstances = fromFile?.repositoryInstances;
   const config = loadConfig(effective, console, environment, trusted);
+  if (fromFile) config.repositoryInstanceRouting = fromFile.repositoryInstanceRouting;
   startup?.commit();
   let stop: (() => void) | undefined;
 
@@ -117,6 +131,10 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
         // Factory profiles are restart-only too: a run keeps the revision it started with, so a changed profile takes effect at the next start.
         if (JSON.stringify(trusted.factoryProfiles) !== JSON.stringify(file.trusted.factoryProfiles))
           changed.push('factory_profiles');
+        // The repository-to-instance bindings are read once at startup, so any change to the raw map waits for a restart; no key or
+        // value from it is ever included in the log.
+        if (JSON.stringify(repositoryInstances) !== JSON.stringify(file.repositoryInstances))
+          changed.push('repositoryInstances');
         if (changed.length === 0) {
           previousProblem = '';
           return;
@@ -130,6 +148,7 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
         for (const field of liveFields) applyField(config, candidate, field);
         effective = next;
         trusted = file.trusted;
+        repositoryInstances = file.repositoryInstances;
         previousProblem = '';
         report('ForgeHands live settings reloaded.');
       } catch {
