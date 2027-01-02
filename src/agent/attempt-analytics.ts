@@ -44,6 +44,7 @@ export interface AttemptGroup {
   tokens: { samples: number; coverage: number | null };
   // Tokens the group's attempts spent (prompt, completion, reasoning); null when none reported a counter, never 0.
   spent: SpentTokens | null;
+  // How many attempts reported a cost, not how much.
   cost: { samples: number; coverage: number | null };
 }
 
@@ -53,17 +54,6 @@ export interface AttemptCohort {
   reopens: number;
   // One unreverted confirmed merge per issue; a revert removes the credit.
   verified_completions: number;
-}
-
-export interface AttemptCurrency {
-  currency: string;
-  // Spend on every in-scope terminal attempt in this currency, failed retries and reverted work included.
-  spend: number;
-  // Attempts with a reported amount in this currency, and their share of all in-scope terminal attempts.
-  samples: number;
-  coverage: number | null;
-  // Spend per verified completion of the window; null when there is none, never a division by attempted runs.
-  spend_per_verified_completion: number | null;
 }
 
 export interface AttemptAnalytics {
@@ -78,7 +68,6 @@ export interface AttemptAnalytics {
   };
   // Issue-level delivery facts, kept apart from the per-attempt execution results.
   issue_cohort: AttemptCohort;
-  currencies: AttemptCurrency[];
 }
 
 // The gauge values Prometheus may show: only the configured route kind, so no route, provider or model name becomes a label.
@@ -103,7 +92,6 @@ const median = (sorted: number[]): number | null => {
 
 const ratio = (part: number, whole: number): number | null =>
   whole > 0 ? Math.round((part / whole) * 1e6) / 1e6 : null;
-const money = (value: number): number => Math.round(value * 1e6) / 1e6;
 
 const latency = (values: number[]): AttemptLatency => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -122,13 +110,6 @@ const SAFE_ROUTE = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$/;
 const SAFE_MODEL = /^(?=.{1,128}$)[A-Za-z0-9][A-Za-z0-9._+:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._+:-]*)*$/;
 const publicIdentifier = (value: string | null, allowed: ReadonlySet<string> | undefined, shape: RegExp): string =>
   value !== null && allowed?.has(value) && shape.test(value) ? value : ATTEMPT_UNKNOWN;
-
-// Only ISO 4217 codes are currencies; a free-form ledger string is not published as one.
-const CURRENCY_CODES = new Set(Intl.supportedValuesOf('currency'));
-const canonicalCurrency = (value: string): string | null => {
-  const upper = value.toUpperCase();
-  return CURRENCY_CODES.has(upper) ? upper : null;
-};
 
 function terminalAttempts(
   jobs: JobLedger,
@@ -262,33 +243,8 @@ function cohort(jobs: JobLedger, now: number, allowedRepositories: Iterable<stri
   };
 }
 
-// Spend per currency over the same terminal attempts. Currencies are never summed, and a currency is never divided by attempts.
-function currencies(attempts: AttemptRecord[], verifiedCompletions: number): AttemptCurrency[] {
-  const totals = new Map<string, { spend: number; samples: number }>();
-  for (const attempt of attempts) {
-    if (attempt.costAmount === null || attempt.costCurrency === null) continue;
-    const currency = canonicalCurrency(attempt.costCurrency);
-    if (currency === null) continue;
-    const entry = totals.get(currency) ?? { spend: 0, samples: 0 };
-    entry.spend += attempt.costAmount;
-    entry.samples += 1;
-    totals.set(currency, entry);
-  }
-  return [...totals.entries()]
-    .sort((a, b) => b[1].samples - a[1].samples || lexical(a[0], b[0]))
-    .slice(0, ATTEMPT_DIMENSION_LIMIT)
-    .map(([currency, entry]) => ({
-      currency,
-      spend: money(entry.spend),
-      samples: entry.samples,
-      coverage: ratio(entry.samples, attempts.length),
-      spend_per_verified_completion:
-        verifiedCompletions > 0 && entry.samples > 0 ? money(entry.spend / verifiedCompletions) : null,
-    }));
-}
-
 // Bounded, read-only analytics of the retained attempts: separate groups per dimension (never a Cartesian product), the issue-level
-// delivery cohort apart from execution success, and spend per reported currency. `allowedRepositories` filters at publication.
+// delivery cohort apart from execution success. A reported cost is only counted, never added up. `allowedRepositories` filters at publication.
 export function attemptAnalytics(
   jobs: JobLedger,
   now: number,
@@ -296,7 +252,6 @@ export function attemptAnalytics(
   labels: PublicAttemptLabels = {},
 ): AttemptAnalytics {
   const attempts = terminalAttempts(jobs, now, allowedRepositories);
-  const issueCohort = cohort(jobs, now, allowedRepositories);
   return {
     window_days: ATTEMPT_ANALYTICS_DAYS,
     samples: attempts.length,
@@ -306,8 +261,7 @@ export function attemptAnalytics(
       actual_model: dimensionGroups(attempts, 'actual_model', labels),
       kind: dimensionGroups(attempts, 'kind', labels),
     },
-    issue_cohort: issueCohort,
-    currencies: currencies(attempts, issueCohort.verified_completions),
+    issue_cohort: cohort(jobs, now, allowedRepositories),
   };
 }
 

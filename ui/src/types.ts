@@ -10,7 +10,6 @@ export interface Summary {
   error_retries: number;
   infra_failures: number;
   infra_by_kind: Record<string, number>;
-  cost: number;
   /** Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported a counter. */
   tokens: SpentTokens | null;
   /** Merges ForgeHands made in the window whose revert was merged; ratio 0 to 1, null without merges. */
@@ -32,7 +31,6 @@ export interface ExpensiveIssue {
   title: string;
   rounds: number;
   tokens: number;
-  cost: number | null;
   runs: number;
 }
 
@@ -74,27 +72,16 @@ export interface RunTokens {
   reasoning?: number;
 }
 
-/** The five counters of a ticket's total, each summed over its runs (zero-filled, never absent). */
-export interface TokenTotals {
-  prompt: number;
-  completion: number;
-  cache_read: number;
-  cache_write: number;
-  reasoning: number;
-}
-
-/** Sums over the runs that reported them; `tokens` and `cost` are null when no run did (never 0). */
+/** Sums over the runs that reported them; `tokens` is absent when no run did (never 0). */
 export interface UsageSum {
-  tokens: TokenTotals | null;
-  cost: number | null;
+  tokens?: RunTokens;
   runs: number;
   reported: number;
 }
 
-/** Sums of one role's runs; a counter or cost no run of the role reported is absent. */
+/** Sums of one role's runs; a counter no run of the role reported is absent. */
 export interface RunUsage {
   tokens?: RunTokens;
-  cost?: number;
 }
 
 /** A ticket's usage over every job of it, with the same sums per route kind. */
@@ -277,8 +264,8 @@ export interface DashboardStatus {
   attempt_analytics?: { dimensions: { requested_model: AttemptModelGroup[] } };
   /** The ten open tickets that spent the most tokens (prompt, completion, reasoning), most first. */
   expensive: ExpensiveIssue[];
-  /** The ten open issue tickets with the highest known cost, most first; kept as reported, not shown on the dashboard. */
-  most_expensive_open_issues: { issue: string; issue_url: string | null; title: string; cost: number }[];
+  /** The same ranking by tokens under its older key, with fewer fields. */
+  most_expensive_open_issues: Pick<ExpensiveIssue, 'issue' | 'issue_url' | 'title' | 'tokens'>[];
   /** Bounded, newest-first last-assessed risk snapshots under the current policy revision. */
   risk_assessments: RiskAssessment[];
   waiting_for_human: {

@@ -4,32 +4,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
-import { type CostRankingRow, issueRows, mostExpensiveOpenIssues } from '#src/server/status/jobs.js';
+import { issueRows, mostExpensiveOpenIssues, type RankingRow } from '#src/server/status/jobs.js';
 import { expensiveIssues, issueUsage } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
 import type { DirectConfig, ForgeEvent, JobStatus, TokenTotals } from '#src/types.js';
 
 const t = (prompt: number, completion: number) => ({ prompt, completion, cache_read: 5, cache_write: 0, reasoning: 1 });
 
-test('issueUsage sums reported runs per kind and keeps missing values null', () => {
+test('issueUsage sums the tokens of reported runs per kind, keeps missing values null and ignores a cost', () => {
   const usage = issueUsage([
     { kind: 'issue', tokens: t(100, 10), cost: null },
-    { kind: 'ci_success', tokens: null, cost: null },
+    { kind: 'ci_success', tokens: null },
     { kind: 'issue', tokens: t(50, 5), cost: 0.5 },
   ]);
-  assert.deepEqual(usage.tokens, { prompt: 150, completion: 15, cache_read: 10, cache_write: 0, reasoning: 2 });
-  assert.equal(usage.cost, 0.5);
-  assert.equal(usage.runs, 3);
-  assert.equal(usage.reported, 2);
-  assert.equal(usage.by_kind.ci_success.tokens, null);
-  assert.equal(usage.by_kind.ci_success.cost, null);
-  assert.equal(usage.by_kind.issue.reported, 2);
+  const tokens = { prompt: 150, completion: 15, cache_read: 10, cache_write: 0, reasoning: 2 };
+  assert.deepEqual(usage, {
+    tokens,
+    runs: 3,
+    reported: 2,
+    by_kind: { issue: { tokens, runs: 2, reported: 2 }, ci_success: { tokens: null, runs: 1, reported: 0 } },
+  });
 });
 
 test('issueUsage without any report is null, not 0', () => {
-  const usage = issueUsage([{ kind: 'issue', tokens: null, cost: null }]);
-  assert.equal(usage.tokens, null);
-  assert.equal(usage.cost, null);
+  assert.equal(issueUsage([{ kind: 'issue', tokens: null, cost: 3 }]).tokens, null);
 });
 
 test('expensiveIssues lists open tickets with tokens, most first, at most the limit', () => {
@@ -120,10 +118,6 @@ function addJob(jobs: JobStore, job: AddJob): void {
     ...(job.cost !== undefined ? { cost: job.cost } : {}),
   });
 }
-
-const closeTo = (actual: number | undefined, expected: number, message?: string): void => {
-  assert.ok(actual !== undefined && Math.abs(actual - expected) < 1e-12, message ?? `${actual} is not ${expected}`);
-};
 
 test('issueRows classifies every run role from the configured route kind', async () => {
   const { base, config, jobs } = await setup();
@@ -234,7 +228,6 @@ test('issueRows sums each job once, keeps zeros and leaves unclassified runs out
     assert.deepEqual(usage.tokens, { prompt: 158, completion: 10, cache_read: 0, reasoning: 0 });
     assert.equal(Object.hasOwn(usage.tokens!, 'cache_write'), false, 'a metric no job reported stays absent');
     assert.equal(usage.tokens!.cache_read, 0, 'an explicit zero survives the sum');
-    closeTo(usage.cost, 3.2358, 'raw costs add up');
     assert.equal(usage.runs, 8, 'every job counts once, including a dry one');
     assert.equal(usage.reported, 5, 'only jobs with a token field are reported');
 
@@ -245,10 +238,11 @@ test('issueRows sums each job once, keeps zeros and leaves unclassified runs out
     assert.equal(Object.hasOwn(usage.by_kind.sensitive_review, 'tokens'), false, 'an empty metric bag is omitted');
 
     assert.deepEqual(issue.usage_by_role, {
-      planner: { tokens: { prompt: 50 }, cost: 0.0006 },
-      worker: { tokens: { prompt: 101, completion: 10, cache_read: 0 }, cost: 1.2346 },
-      reviewer: { tokens: { prompt: 0, reasoning: 0 }, cost: 0 },
+      planner: { tokens: { prompt: 50 } },
+      worker: { tokens: { prompt: 101, completion: 10, cache_read: 0 } },
+      reviewer: { tokens: { prompt: 0, reasoning: 0 } },
     });
+    for (const sum of [usage, ...Object.values(usage.by_kind)]) assert.equal(Object.hasOwn(sum, 'cost'), false);
     assert.equal(Object.hasOwn(issue.usage_by_role!, 'security_review'), false, 'a role with no metric leaves no bag');
     assert.equal(Object.hasOwn(issue.usage_by_role!, 'main_red'), false, 'an unclassified route has no role');
   } finally {
@@ -256,25 +250,26 @@ test('issueRows sums each job once, keeps zeros and leaves unclassified runs out
   }
 });
 
-test('issueRows and the cost ranking keep raw precision instead of rounding early', async () => {
+test('issueRows shows the exact stored cost of each run, and a job with only a cost leaves no role total', async () => {
   const { base, config, jobs } = await setup();
   try {
-    addJob(jobs, { label: 'ai:ready', created: NOW - 200, tokens: { prompt: 1 }, cost: 0.0006 });
-    addJob(jobs, { label: 'ai:ready', created: NOW - 100, tokens: { prompt: 2 }, cost: 0.0006 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 300, tokens: { prompt: 1 }, cost: 0.123456789 });
+    addJob(jobs, { label: 'ai:changes', created: NOW - 200, tokens: { prompt: 2 }, cost: 0 });
+    addJob(jobs, { label: 'ai:review', created: NOW - 100, cost: 4 });
+    addJob(jobs, { label: 'ai:plan', created: NOW - 50 });
 
     const issue = issueRows({ config, jobs, now: NOW }).issues[0];
-    closeTo(issue.usage!.cost, 0.0012, 'sum of raw costs, not 0.002 from rounded parts');
-    closeTo(issue.usage_by_role!.worker!.cost, 0.0012);
-
-    const rows: CostRankingRow[] = [
-      { issue: 'r#9', issue_url: null, title: 'nine', usage: { cost: 0.0004 } },
-      { issue: 'r#1', issue_url: null, title: 'one', usage: { cost: 0.0003 } },
-    ];
     assert.deepEqual(
-      mostExpensiveOpenIssues(rows).map((row) => row.issue),
-      ['r#9', 'r#1'],
-      'unrounded costs decide, a three-decimal round would make it a tie',
+      issue.runs.map((run) => [run.label, run.cost]),
+      [
+        ['ai:plan', null],
+        ['ai:review', 4],
+        ['ai:changes', 0],
+        ['ai:ready', 0.123456789],
+      ],
+      'not rounded, zero kept, unknown is null',
     );
+    assert.deepEqual(issue.usage_by_role, { worker: { tokens: { prompt: 3 } } });
   } finally {
     await rm(base, { recursive: true, force: true });
   }
@@ -291,14 +286,12 @@ test('issueRows groups the same issue number in two repositories separately', as
     const other = issues.find((row) => row.issue === 'other/repo#7')!;
     assert.deepEqual(hello.usage!.tokens, { prompt: 10 });
     assert.deepEqual(other.usage!.tokens, { prompt: 20 });
-    closeTo(hello.usage!.cost, 1);
-    closeTo(other.usage!.cost, 2);
 
     assert.deepEqual(
-      mostExpensiveOpenIssues(issues).map((row) => [row.issue, row.cost, row.issue_url]),
+      mostExpensiveOpenIssues(issues).map((row) => [row.issue, row.tokens, row.issue_url]),
       [
-        ['other/repo#7', 2, null],
-        ['owner/hello#7', 1, null],
+        ['other/repo#7', 20, null],
+        ['owner/hello#7', 10, null],
       ],
       'a real issue with no forge URL still ranks',
     );
@@ -307,78 +300,85 @@ test('issueRows groups the same issue number in two repositories separately', as
   }
 });
 
-test('mostExpensiveOpenIssues excludes unknown cost, closed, deleted and synthetic rows and caps ties', () => {
-  const row = (issue: string, cost: number | undefined, extra: Partial<CostRankingRow> = {}): CostRankingRow => ({
+test('both rankings leave out closed, deleted, synthetic and tokenless rows, break ties by issue key and keep the limit', () => {
+  const row = (issue: string, tokens: TokenTotals | undefined, extra: Partial<RankingRow> = {}): RankingRow => ({
     issue,
     issue_url: null,
     title: issue,
-    ...(cost === undefined ? {} : { usage: { cost } }),
+    usage: { runs: 1, ...(tokens ? { tokens } : {}) },
     ...extra,
   });
-  const ranked = mostExpensiveOpenIssues(
-    [
-      row('r#1', 5),
-      row('r#2', 10),
-      row('r#3', 10),
-      row('r#4', undefined),
-      row('r#5', 1, { closed: true }),
-      row('r#6', 2, { state: 'deleted in the forge' }),
-      row('r#7', 3, { state: 'deleted' }),
-      row('r#8', 0),
-      row('r!pr9', 100),
-      row('r#9', 4, { runs: [{ status: 'deleted' }, { status: 'running' }] }),
-    ],
-    3,
-  );
-  assert.deepEqual(
-    ranked.map((entry) => [entry.issue, entry.cost]),
-    [
-      ['r#2', 10],
-      ['r#3', 10],
-      ['r#1', 5],
-    ],
-    'ties by issue key, cap applied, explicit zero remains known but below the cap',
-  );
-  assert.equal(ranked[0].issue_url, null);
-  assert.deepEqual(mostExpensiveOpenIssues([]), [], 'an empty snapshot ranks nothing');
+  const rows = [
+    row('r#1', { prompt: 5 }),
+    row('r#3', { prompt: 4, reasoning: 6 }),
+    row('r#2', { completion: 10 }),
+    row('r#4', undefined),
+    row('r#5', { prompt: 11 }, { closed: true }),
+    row('r#6', { prompt: 12 }, { state: 'deleted in the forge' }),
+    row('r#7', { prompt: 13 }, { state: 'deleted' }),
+    row('r#8', { prompt: 0 }),
+    row('r#10', { cache_read: 500, cache_write: 500 }),
+    row('r!pr9', { prompt: 100 }),
+    row('r#9', { prompt: 14 }, { runs: [{ status: 'deleted' }] }),
+  ];
+  const all = [
+    ['r#2', 10],
+    ['r#3', 10],
+    ['r#1', 5],
+  ];
+  for (const rank of [expensiveIssues, mostExpensiveOpenIssues]) {
+    assert.deepEqual(
+      rank(rows).map((entry) => [entry.issue, entry.tokens]),
+      all,
+    );
+    assert.deepEqual(
+      rank(rows, 2).map((entry) => entry.issue),
+      ['r#2', 'r#3'],
+    );
+    assert.deepEqual(rank([]), [], 'an empty snapshot ranks nothing');
+    const many = Array.from({ length: 12 }, (_, i) => row('r#' + (20 + i), { prompt: i + 1 }));
+    assert.equal(rank(many).length, 10, 'ten rows by default');
+  }
 });
 
 test('issueRows supplies the open-issue ranking without a forge read', async () => {
   const { base, config, jobs } = await setup();
   try {
-    addJob(jobs, { label: 'ai:ready', created: NOW - 900, issue: 9, cost: 50 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 900, issue: 9, tokens: { prompt: 50 } });
     jobs.markClosed('owner/hello#9');
-    addJob(jobs, { label: 'ai:ready', created: NOW - 800, issue: 10, cost: 40 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 800, issue: 10, tokens: { prompt: 40 } });
     jobs.markDeletedInForge('owner/hello#10', NOW);
-    addJob(jobs, { label: 'ai:ready', created: NOW - 700, issue: 11, status: 'deleted', cost: 30 });
-    addJob(jobs, { label: 'ai:ready', created: NOW - 600, issue: 8 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 700, issue: 11, status: 'deleted', tokens: { prompt: 30 } });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 600, issue: 8, cost: 90 });
     addJob(jobs, {
       label: 'ai:ready',
       created: NOW - 500,
       issue: 7,
       repository: 'other/repo',
       tokens: { prompt: 2 },
-      cost: 2,
+      cost: 60,
     });
-    addJob(jobs, { label: 'ai:ready', created: NOW - 400, issue: 7, cost: 5 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 400, issue: 7, tokens: { prompt: 5 }, cost: 1 });
     jobs.add({
       key: 'owner/hello!pr7:ai:main-red:abcdef12',
       label: 'ai:main-red',
       status: 'done',
       created: NOW - 300,
       started: NOW - 300,
-      cost: 100,
+      tokens: { prompt: 100 },
       event: eventOf(7),
     });
 
     const issues = issueRows({ config, jobs, now: NOW }).issues;
-    assert.deepEqual(
-      mostExpensiveOpenIssues(issues).map((row) => [row.issue, row.cost]),
-      [
-        ['owner/hello#7', 5],
-        ['other/repo#7', 2],
-      ],
-    );
+    for (const rank of [expensiveIssues, mostExpensiveOpenIssues])
+      assert.deepEqual(
+        rank(issues).map((row) => [row.issue, row.tokens]),
+        [
+          ['owner/hello#7', 5],
+          ['other/repo#7', 2],
+        ],
+        'tokens decide, not the higher cost',
+      );
     assert.ok(
       issues.some((row) => row.issue === 'owner/hello!pr7'),
       'the synthetic row is in the snapshot',

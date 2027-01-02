@@ -17,7 +17,6 @@ export type RunRole = 'planner' | 'worker' | 'reviewer' | 'security_review';
 // an explicit zero is kept, and an empty bag is not created (see the sparse Job.tokens).
 export interface RunUsage {
   tokens?: TokenTotals;
-  cost?: number;
 }
 
 // One kind's usage inside a ticket: RunUsage plus how many jobs it counts and how many reported tokens.
@@ -45,6 +44,7 @@ export type Run = {
   pr: number | null;
   started: string | null;
   finished: string | null;
+  // The cost the run's job has in the ledger, unrounded and without a currency; null when unknown. No total is made of it.
   cost: number | null;
   retry_at: number | undefined;
   waiting_for: number[] | undefined;
@@ -74,10 +74,8 @@ export interface Summary {
   error_retries: number;
   infra_failures: number;
   infra_by_kind: Record<string, number>;
-  // Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported one. Shown in place of money.
+  // Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported one.
   tokens: SpentTokens | null;
-  // The reported cost, kept as data only: it arrives with the token read and is never summed into a headline figure.
-  cost: number;
 }
 
 // Runs of one tier in a window, counted from the ledger. `failed` has one entry per reason; `merged_share` is the share of the finished
@@ -109,12 +107,11 @@ export interface CloneBreakerStatus {
   trial_until: string | null;
 }
 
-// What the runs of one ticket used: tokens and cost summed over the runs that reported them, in total and per run kind (worker, review, ...).
-// A sum is null when no run reported it (older conversations, a provider without a price), never 0; `runs` counts all runs of the kind,
+// What the runs of one ticket used: tokens summed over the runs that reported them, in total and per run kind (worker, review, ...).
+// A sum is null when no run reported it (older conversations), never 0; `runs` counts all runs of the kind,
 // `reported` those with tokens, so a partial sum is visible as such.
 export interface UsageSum {
   tokens: Required<TokenTotals> | null;
-  cost: number | null;
   runs: number;
   reported: number;
 }
@@ -130,9 +127,11 @@ export interface ExpensiveIssue {
   title: string;
   rounds: number;
   tokens: number;
-  cost: number | null;
   runs: number;
 }
+
+// A row of `most_expensive_open_issues`: the same ranking with fewer fields.
+export type MostExpensiveIssue = Pick<ExpensiveIssue, 'issue' | 'issue_url' | 'title' | 'tokens'>;
 
 // The latest explanatory risk snapshot of one pull request under the policy revision it was assessed with. This is a
 // last-assessed record from the ledger, never evidence that a gate currently passes or that a merge may proceed.
@@ -197,12 +196,12 @@ export interface Status {
     usage_by_role?: Partial<Record<RunRole, RunUsage>>;
   }[];
   // Bounded, read-only analytics of the retained attempts (see agent/attempt-analytics.ts): separate groups by effective route,
-  // requested and actual model and configured task kind, the issue cohort, and spend per reported currency.
+  // requested and actual model and configured task kind, and the issue cohort.
   attempt_analytics: AttemptAnalytics;
   // The ten open tickets that used the most tokens so far (see IssueUsage); empty when no run reported tokens.
   expensive: ExpensiveIssue[];
-  // The ten open issue tickets with the highest known cost, most first; always an array, empty when no open ticket has a cost.
-  most_expensive_open_issues: { issue: string; issue_url: string | null; title: string; cost: number }[];
+  // The same ranking by tokens under its older key; always an array.
+  most_expensive_open_issues: MostExpensiveIssue[];
   // The most recent risk snapshots of the ledger, newest first and bounded (see riskAssessments). Records under a policy
   // revision that is no longer configured are left out; a row explains an earlier decision and never authorizes a merge.
   risk_assessments: RiskAssessment[];

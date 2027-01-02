@@ -4,13 +4,14 @@ import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../../utils/keys.ts';
-import { addTokens, roundCost, TOKEN_FIELDS } from '../../utils/usage.ts';
+import { addTokens, TOKEN_FIELDS } from '../../utils/usage.ts';
 import { forgeItemUrl, issueLinksIn } from '../forge-links.ts';
 import { DAY_MS } from './shared.ts';
 import type {
   ExpensiveIssue,
   IssueRunUsage,
   IssueUsage,
+  MostExpensiveIssue,
   Run,
   RunRole,
   RunUsage,
@@ -19,26 +20,25 @@ import type {
   UsageSum,
 } from './types.ts';
 
-const emptyUsage = (): UsageSum => ({ tokens: null, cost: null, runs: 0, reported: 0 });
+const emptyUsage = (): UsageSum => ({ tokens: null, runs: 0, reported: 0 });
 
-function addUsage(sum: UsageSum, tokens: Partial<TokenTotals> | null | undefined, cost: number | null): void {
+function addUsage(sum: UsageSum, tokens: Partial<TokenTotals> | null | undefined): void {
   sum.runs += 1;
   if (tokens) {
     const total = (sum.tokens ||= { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
     addTokens(total, tokens);
     sum.reported += 1;
   }
-  if (cost !== null) sum.cost = roundCost((sum.cost ?? 0) + cost);
 }
 
-// The usage of one ticket from its runs (see IssueUsage).
+// The usage of one ticket from its runs (see IssueUsage). A caller may still pass the cost of a run; it is never added up.
 export function issueUsage(
-  runs: { kind: string; tokens?: Partial<TokenTotals> | null; cost: number | null }[],
+  runs: { kind: string; tokens?: Partial<TokenTotals> | null; cost?: number | null }[],
 ): IssueUsage {
   const usage: IssueUsage = { ...emptyUsage(), by_kind: {} };
   for (const run of runs) {
-    addUsage(usage, run.tokens, run.cost);
-    addUsage((usage.by_kind[run.kind] ||= emptyUsage()), run.tokens, run.cost);
+    addUsage(usage, run.tokens);
+    addUsage((usage.by_kind[run.kind] ||= emptyUsage()), run.tokens);
   }
   return usage;
 }
@@ -49,11 +49,7 @@ export const spent = (tokens: Partial<TokenTotals> | null | undefined): number =
 const emptyBreakdown = (): UsageBreakdown => ({ runs: 0, reported: 0 });
 
 // Adds one job's raw totals to a sum. Only metrics the job actually reported count, an explicit zero included; returns whether any token field was reported.
-function addRunUsage(
-  sum: RunUsage,
-  tokens: Partial<TokenTotals> | null | undefined,
-  cost: number | undefined,
-): boolean {
+function addRunUsage(sum: RunUsage, tokens: Partial<TokenTotals> | null | undefined): boolean {
   let reported = false;
   if (tokens) {
     for (const field of TOKEN_FIELDS) {
@@ -64,81 +60,60 @@ function addRunUsage(
       reported = true;
     }
   }
-  if (typeof cost === 'number' && Number.isFinite(cost)) sum.cost = (sum.cost ?? 0) + cost;
   return reported;
 }
 
-function addBreakdown(
-  sum: UsageBreakdown,
-  tokens: Partial<TokenTotals> | null | undefined,
-  cost: number | undefined,
-): void {
+function addBreakdown(sum: UsageBreakdown, tokens: Partial<TokenTotals> | null | undefined): void {
   sum.runs += 1;
-  if (addRunUsage(sum, tokens, cost)) sum.reported += 1;
+  if (addRunUsage(sum, tokens)) sum.reported += 1;
 }
 
-// The ten open tickets with the most tokens; tickets without reported tokens are left out.
-export function expensiveIssues(
-  issues: {
-    issue: string;
-    issue_url: string | null;
-    title: string;
-    rounds: number;
-    closed?: true;
-    usage?: IssueRunUsage;
-  }[],
-  limit = 10,
-): ExpensiveIssue[] {
-  return issues
-    .filter((issue) => !issue.closed && spent(issue.usage?.tokens) > 0)
-    .sort((a, b) => spent(b.usage?.tokens) - spent(a.usage?.tokens) || a.issue.localeCompare(b.issue))
-    .slice(0, limit)
-    .map((issue) => ({
-      issue: issue.issue,
-      issue_url: issue.issue_url,
-      title: issue.title,
-      rounds: issue.rounds,
-      tokens: spent(issue.usage?.tokens),
-      cost: issue.usage?.cost ?? null,
-      runs: issue.usage?.runs ?? 0,
-    }));
-}
-
-export interface CostRankingRow {
+/** What the two rankings read of a ticket row. */
+export interface RankingRow {
   issue: string;
   issue_url: string | null;
   title: string;
+  rounds?: number;
   closed?: true;
   state?: string;
-  usage?: RunUsage;
+  usage?: RunUsage & { runs?: number };
   runs?: { status: string }[];
 }
 
-export interface CostRankedIssue {
-  issue: string;
-  issue_url: string | null;
-  title: string;
-  cost: number;
-}
-
-// The ten open issue tickets with the highest known cost, without reading the forge again. A standalone pull request or a main-red
-// synthetic row has no issue key; a closed, deleted or unknown-cost ticket does not rank. Unrounded costs sort, ties by issue key.
-export function mostExpensiveOpenIssues(rows: readonly CostRankingRow[], limit = 10): CostRankedIssue[] {
+// The open issue tickets that spent the most tokens, without reading the forge again. A standalone pull request or a main-red synthetic row
+// has no issue key; a closed or deleted ticket, or one without spent tokens, does not rank. Ties go by issue key.
+function rankByTokens(rows: readonly RankingRow[], limit: number): RankingRow[] {
   return rows
     .filter((row) => {
       if (!row.issue.includes('#') || issueOfKey(row.issue) <= 0) return false;
       if (row.closed || row.state === 'deleted' || row.state === 'deleted in the forge') return false;
       if (row.runs && deletedTicket(row.runs)) return false;
-      return typeof row.usage?.cost === 'number' && Number.isFinite(row.usage.cost);
+      return spent(row.usage?.tokens) > 0;
     })
-    .sort((a, b) => (b.usage?.cost as number) - (a.usage?.cost as number) || a.issue.localeCompare(b.issue))
-    .slice(0, Math.max(0, limit))
-    .map((row) => ({
-      issue: row.issue,
-      issue_url: row.issue_url,
-      title: row.title,
-      cost: row.usage?.cost as number,
-    }));
+    .sort((a, b) => spent(b.usage?.tokens) - spent(a.usage?.tokens) || a.issue.localeCompare(b.issue))
+    .slice(0, Math.max(0, limit));
+}
+
+/** The ranking the dashboard shows. */
+export function expensiveIssues(rows: readonly RankingRow[], limit = 10): ExpensiveIssue[] {
+  return rankByTokens(rows, limit).map((row) => ({
+    issue: row.issue,
+    issue_url: row.issue_url,
+    title: row.title,
+    rounds: row.rounds ?? 0,
+    tokens: spent(row.usage?.tokens),
+    runs: row.usage?.runs ?? 0,
+  }));
+}
+
+/** The same ranking under its older key, with fewer fields. */
+export function mostExpensiveOpenIssues(rows: readonly RankingRow[], limit = 10): MostExpensiveIssue[] {
+  return rankByTokens(rows, limit).map((row) => ({
+    issue: row.issue,
+    issue_url: row.issue_url,
+    title: row.title,
+    tokens: spent(row.usage?.tokens),
+  }));
 }
 
 export const FIX_ROUND_KINDS = new Set<string | undefined>(['pull_request', 'ci_failure']);
@@ -421,7 +396,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
       pr: job.event?.pull_request?.number || null,
       started: job.started ? new Date(job.started).toISOString() : null,
       finished: job.finished ? new Date(job.finished).toISOString() : null,
-      cost: typeof job.cost === 'number' ? roundCost(job.cost) : null,
+      cost: typeof job.cost === 'number' && Number.isFinite(job.cost) ? job.cost : null,
       retry_at: job.retry_at,
       waiting_for: job.waiting_for,
       waiting_for_files: job.waiting_for_files,
@@ -463,14 +438,14 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
       entry.fixRounds += 1;
     if (run.kind === 'conflict' && !job.round_reset && !job.escalated_after && (run.started || run.status !== 'failed'))
       entry.conflictRounds += 1;
-    // Raw job totals, once per job: no rounded display value, no status filter. Only classified runs feed a role total.
-    addBreakdown(entry.usage, job.tokens, job.cost);
-    addBreakdown((entry.usage.by_kind[run.kind] ||= emptyBreakdown()), job.tokens, job.cost);
+    // Raw token totals, once per job, with no status filter; a cost stays on its run and is never added up. Only classified runs feed a role total.
+    addBreakdown(entry.usage, job.tokens);
+    addBreakdown((entry.usage.by_kind[run.kind] ||= emptyBreakdown()), job.tokens);
     if (role) {
       const roleUsage = (entry.roles[role] ||= {});
-      addRunUsage(roleUsage, job.tokens, job.cost);
-      // A reported job keeps its role; one with no metric at all does not leave an empty bag behind.
-      if (!roleUsage.tokens && roleUsage.cost === undefined) delete entry.roles[role];
+      addRunUsage(roleUsage, job.tokens);
+      // A reported job keeps its role; one without a token counter does not leave an empty bag behind.
+      if (!roleUsage.tokens) delete entry.roles[role];
     }
     entry.runs.push(run);
     entry.last = Math.max(entry.last, job.finished || job.started || job.created);

@@ -131,7 +131,6 @@ test('the summary counts a fixed ledger per repository for 7 and 30 days', () =>
     infra_failures: 0,
     infra_by_kind: { provider: 0, clone: 0, ci: 0 },
     tokens: null,
-    cost: 1.75,
   });
   const month = summary[repo].last_30_days;
   assert.equal(month.merged, 3);
@@ -143,7 +142,6 @@ test('the summary counts a fixed ledger per repository for 7 and 30 days', () =>
   assert.equal(month.rounds_without_commit, 3);
   assert.equal(month.review_retries, 1);
   assert.equal(month.error_retries, 1);
-  assert.equal(month.cost, 6.75); // #6 is older than 30 days
 });
 
 test('a repository without work shows zeros and no times', () => {
@@ -162,7 +160,6 @@ test('a repository without work shows zeros and no times', () => {
     infra_failures: 0,
     infra_by_kind: { provider: 0, clone: 0, ci: 0 },
     tokens: null,
-    cost: 0,
   });
 });
 
@@ -541,15 +538,8 @@ test('status.json and metrics expose the attempt analytics through the real serv
     );
     assert.equal(analytics.dimensions.kind[0].wall.median, 10);
     assert.equal(analytics.dimensions.kind[0].success.rate, 1);
-    assert.deepEqual(analytics.currencies, [
-      {
-        currency: 'USD',
-        spend: 0.5,
-        samples: 1,
-        coverage: 1,
-        spend_per_verified_completion: analytics.issue_cohort.verified_completions > 0 ? 0.5 : null,
-      },
-    ]);
+    assert.deepEqual(analytics.dimensions.kind[0].cost, { samples: 1, coverage: 1 });
+    assert.doesNotMatch(JSON.stringify(analytics), /currenc|USD|0\.5/, 'the amount is counted, not published');
     // The legacy status fields stay additive and unchanged.
     assert.ok(body.summary[repo]);
     // Model values are the bounded dimensions; no conversation identifier reaches the published analytics.
@@ -624,11 +614,11 @@ test('dashboard API returns status and websocket sends a live snapshot', async (
   }
 });
 
-test('authenticated HTTP and WebSocket publish the same most expensive open issues', async () => {
+test('authenticated HTTP and WebSocket rank open issues by tokens and publish no total of cost', async () => {
   const config = loadConfig(
     env({ STATUS_TOKEN: TOKEN, FORGE_URL: 'https://forge.example', FORGE_TOKEN: 'forge-token' }),
   );
-  const jobs = new JobStore(join(dir, 'cost-ranking.json'));
+  const jobs = new JobStore(join(dir, 'token-ranking.json'));
   const add = (issue, fields = {}) =>
     jobs.add({
       key: repo + '#' + issue + ':ai:ready',
@@ -638,11 +628,12 @@ test('authenticated HTTP and WebSocket publish the same most expensive open issu
       event: { repository: { full_name: repo }, issue: { number: issue, title: 'Ticket ' + issue } },
       ...fields,
     });
-  add(12, { cost: 7.5 });
-  add(13, { cost: 4.25 });
-  add(14, { cost: 99 });
+  // The costs are in the opposite order of the tokens.
+  add(12, { tokens: { prompt: 10, completion: 2 }, cost: 7.5 });
+  add(13, { tokens: { prompt: 90, reasoning: 5 }, cost: 4.123456 });
+  add(14, { tokens: { prompt: 999 }, cost: 99 });
   jobs.markClosed(repo + '#14');
-  add(15, {});
+  add(15, { cost: 50 });
   const dispatcher = createDispatcher(
     config,
     jobs,
@@ -654,9 +645,19 @@ test('authenticated HTTP and WebSocket publish the same most expensive open issu
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   const expected = [
-    { issue: repo + '#12', issue_url: 'https://forge.example/owner/hello/issues/12', title: 'Ticket 12', cost: 7.5 },
-    { issue: repo + '#13', issue_url: 'https://forge.example/owner/hello/issues/13', title: 'Ticket 13', cost: 4.25 },
+    { issue: repo + '#13', issue_url: 'https://forge.example/owner/hello/issues/13', title: 'Ticket 13', tokens: 95 },
+    { issue: repo + '#12', issue_url: 'https://forge.example/owner/hello/issues/12', title: 'Ticket 12', tokens: 12 },
   ];
+  const check = (snapshot) => {
+    assert.deepEqual(snapshot.most_expensive_open_issues, expected);
+    assert.deepEqual(
+      snapshot.expensive,
+      expected.map((row) => ({ ...row, rounds: 0, runs: 1 })),
+    );
+    const { runs, ...totals } = snapshot.issues.find((row) => row.issue === repo + '#13');
+    assert.equal(runs[0].cost, 4.123456, 'the run keeps its exact amount');
+    assert.doesNotMatch(JSON.stringify([totals, snapshot.summary]), /cost/, 'no total has an amount');
+  };
   try {
     assert.equal((await fetch(base + '/status.json')).status, 401);
     assert.equal((await fetch(base + '/api/dashboard')).status, 401);
@@ -664,13 +665,12 @@ test('authenticated HTTP and WebSocket publish the same most expensive open issu
     const authorized = { authorization: 'Bearer ' + TOKEN };
     const json = await (await fetch(base + '/status.json', { headers: authorized })).json();
     const dashboard = await (await fetch(base + '/api/dashboard', { headers: authorized })).json();
-    assert.deepEqual(json.most_expensive_open_issues, expected);
-    assert.deepEqual(dashboard.most_expensive_open_issues, expected);
-    assert.ok(Array.isArray(json.expensive), 'the existing token ranking stays');
+    check(json);
+    check(dashboard);
     const cookie = (await fetch(base + '/status.json', { headers: authorized })).headers
       .get('set-cookie')
       .split(';')[0];
-    assert.deepEqual((await webSocketSnapshot(base, cookie)).most_expensive_open_issues, expected);
+    check(await webSocketSnapshot(base, cookie));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -786,7 +786,7 @@ test('dry-run jobs stay out of the summary, a bot pull request counts as a ticke
     true,
   );
   const week = buildStatus({ config, jobs, now: NOW }).summary[repo].last_7_days;
-  assert.deepEqual([week.merged, week.merged_without_human, week.cost], [2, 2, 2.25]);
+  assert.deepEqual([week.merged, week.merged_without_human], [2, 2]);
 });
 
 test('status rows show the stored base branch of a run, the default branch for an older job, and nothing when neither is known', async () => {

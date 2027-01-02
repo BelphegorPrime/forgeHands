@@ -217,7 +217,7 @@ test('requested model groups publish the tokens spent per model, and a model wit
   assert.equal(group(analytics, 'requested_model', 'model-x').spent, null, 'a model with no token report has no sum');
 });
 
-test('currencies are reported apart, and spend per completion divides by verified completions only', () => {
+test('a reported cost is counted but no amount is published, and the cohort follows merges and reverts', () => {
   record({ costAmount: 1.5, costCurrency: 'USD', tokens: tokens() });
   record({ conversationId: 'c2', costAmount: 2.5, costCurrency: 'USD', terminalReason: 'error', retry: 1 });
   record({ conversationId: 'c3', costAmount: 0, costCurrency: 'EUR' });
@@ -230,12 +230,11 @@ test('currencies are reported apart, and spend per completion divides by verifie
     reopens: 0,
     verified_completions: 1,
   });
-  assert.deepEqual(analytics.currencies, [
-    { currency: 'USD', spend: 4, samples: 2, coverage: 0.666667, spend_per_verified_completion: 4 },
-    { currency: 'EUR', spend: 0, samples: 1, coverage: 0.333333, spend_per_verified_completion: 0 },
-  ]);
+  assert.equal(Object.hasOwn(analytics, 'currencies'), false);
+  assert.deepEqual(group(analytics, 'route', 'ai:ready').cost, { samples: 3, coverage: 1 });
+  assert.doesNotMatch(JSON.stringify(analytics), /USD|EUR|spend/);
 
-  // A confirmed revert removes the completion from the denominator but never the attempted spend.
+  // A confirmed revert removes the completion.
   store.reverts.push(revert());
   const reverted = analyticsOf();
   assert.deepEqual(reverted.issue_cohort, {
@@ -244,12 +243,9 @@ test('currencies are reported apart, and spend per completion divides by verifie
     reopens: 0,
     verified_completions: 0,
   });
-  assert.equal(reverted.currencies[0].currency, 'USD');
-  assert.equal(reverted.currencies[0].spend, 4);
-  assert.equal(reverted.currencies[0].spend_per_verified_completion, null);
 
   // A higher-tier escalation on the same issue gets its own route group; duplicate merge and revert
-  // records still produce one issue-level outcome, and both attempts keep their spend.
+  // records still produce one issue-level outcome, and both attempts stay.
   record({
     conversationId: 'c-escalated',
     route: 'ai:strong',
@@ -276,18 +272,13 @@ test('currencies are reported apart, and spend per completion divides by verifie
     reopens: 0,
     verified_completions: 0,
   });
-  assert.deepEqual(escalated.currencies, [
-    { currency: 'USD', spend: 6, samples: 3, coverage: 0.75, spend_per_verified_completion: null },
-    { currency: 'EUR', spend: 0, samples: 1, coverage: 0.25, spend_per_verified_completion: null },
-  ]);
 });
 
-test('an empty ledger has null rates and no groups or currencies, and unfinished attempts are left out', () => {
+test('an empty ledger has null rates and no groups, and unfinished attempts are left out', () => {
   const empty = analyticsOf();
   assert.equal(empty.samples, 0);
   assert.deepEqual(empty.dimensions, { route: [], requested_model: [], actual_model: [], kind: [] });
   assert.deepEqual(empty.issue_cohort, { merges: 0, reverts: 0, reopens: 0, verified_completions: 0 });
-  assert.deepEqual(empty.currencies, []);
 
   // No finish yet: not a terminal attempt in the window.
   record({ finishedAt: null, terminalReason: null });
@@ -391,7 +382,7 @@ test('the metric view keeps only the route kind, one sample count and the known 
   ]);
 });
 
-test('a replayed merge and revert are counted once, and the revert keeps the attempted spend', () => {
+test('a replayed merge and revert are counted once, and the revert keeps the attempt', () => {
   record({ costAmount: 1.25, costCurrency: 'USD' });
   store.merges.push(merge());
   store.merges.push(merge());
@@ -405,10 +396,7 @@ test('a replayed merge and revert are counted once, and the revert keeps the att
     reopens: 0,
     verified_completions: 0,
   });
-  assert.equal(analytics.currencies[0].currency, 'USD');
-  assert.equal(analytics.currencies[0].spend, 1.25);
-  assert.equal(analytics.currencies[0].samples, 1);
-  assert.equal(analytics.currencies[0].spend_per_verified_completion, null);
+  assert.deepEqual(group(analytics, 'route', 'ai:ready').cost, { samples: 1, coverage: 1 });
 });
 
 test('the published view carries no job, conversation, issue or pull request IDs', () => {
@@ -469,7 +457,6 @@ test('free-form ledger strings are not published as route, model or currency val
     analytics.dimensions.actual_model.map((entry) => entry.value),
     ['unknown'],
   );
-  assert.deepEqual(analytics.currencies, []);
 });
 
 test('no route or model becomes public without a trusted allowlist', () => {

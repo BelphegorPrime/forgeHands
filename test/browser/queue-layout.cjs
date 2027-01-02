@@ -12,7 +12,7 @@ const totals = {
   merged: 0, merged_without_human: 0, blocked: 0, split: 0,
   merge_seconds: { median: null, p90: null }, rounds_per_merged: null,
   rounds_without_commit: 0, review_retries: 0, error_retries: 0, infra_failures: 0,
-  infra_by_kind: {}, cost: 0, tokens: null,
+  infra_by_kind: {}, tokens: null,
   revert_rate: { merges: 0, reverted: 0, needed_human: 0, ratio: null },
 };
 const summary = { last_7_days: totals, last_30_days: totals, tiers: {} };

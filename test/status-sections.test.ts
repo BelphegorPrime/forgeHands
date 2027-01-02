@@ -112,7 +112,11 @@ test('summarySection publishes the tokens a window spent per repository, with un
     });
     const summary = summarySection(t.config, t.jobs, NOW);
     assert.deepEqual(summary[repo].last_7_days.tokens, { prompt: 105, completion: 20, reasoning: 3, total: 128 });
-    assert.equal(summary[repo].last_7_days.cost, 0.25, 'the reported cost stays in the data');
+    assert.equal(
+      Object.hasOwn(summary[repo].last_7_days, 'cost'),
+      false,
+      'the window has no total of the reported cost',
+    );
     assert.equal(summary[repo].last_30_days.tokens.total, 128);
   } finally {
     await rm(t.base, { recursive: true, force: true });

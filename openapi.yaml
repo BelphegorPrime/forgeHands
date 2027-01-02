@@ -1329,26 +1329,13 @@ components:
         reverts: { type: integer, minimum: 0 }
         reopens: { type: integer, minimum: 0 }
         verified_completions: { type: integer, minimum: 0 }
-    AttemptCurrency:
-      type: object
-      description: >-
-        Observed spend on all in-scope terminal attempts in one reported ISO 4217 currency, failed retries and reverted work included.
-        Free-form ledger currency strings are omitted. Currencies are never summed; spend per verified completion is null without a
-        completion, never a division by attempts.
-      required: [currency, spend, samples, coverage, spend_per_verified_completion]
-      properties:
-        currency: { type: string }
-        spend: { type: number }
-        samples: { type: integer, minimum: 0 }
-        coverage: { type: [number, "null"] }
-        spend_per_verified_completion: { type: [number, "null"] }
     AttemptAnalytics:
       type: object
       description: >-
         Bounded, read-only analytics of the retained terminal attempts of the last 30 days, read from the ledger at the request.
         Each dimension is grouped on its own (never a Cartesian product) and capped to the 20 most common values plus
         `unknown` and `other`. No raw prompts, event bodies, credentials, personal data or issue/PR/job IDs are included.
-      required: [window_days, samples, dimensions, issue_cohort, currencies]
+      required: [window_days, samples, dimensions, issue_cohort]
       properties:
         window_days: { type: integer, const: 30 }
         samples: { type: integer, minimum: 0 }
@@ -1361,7 +1348,6 @@ components:
             actual_model: { type: array, items: { $ref: "#/components/schemas/AttemptGroup" } }
             kind: { type: array, items: { $ref: "#/components/schemas/AttemptGroup" } }
         issue_cohort: { $ref: "#/components/schemas/AttemptCohort" }
-        currencies: { type: array, items: { $ref: "#/components/schemas/AttemptCurrency" } }
     StatusSnapshot:
       type: object
       required:
@@ -1463,16 +1449,16 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ExpensiveIssue" }
         most_expensive_open_issues:
-          description: The ten open issue tickets with the highest known cost, most first. Always an array, empty when no open ticket has a cost.
+          description: The same ranking as `expensive` under its older key, with fewer fields. `tokens` is prompt + completion + reasoning. Always an array.
           type: array
           items:
             type: object
-            required: [issue, issue_url, title, cost]
+            required: [issue, issue_url, title, tokens]
             properties:
               issue: { type: string }
               issue_url: { type: [string, "null"] }
               title: { type: string }
-              cost: { type: number }
+              tokens: { type: number }
         risk_assessments:
           description: Bounded, newest-first last-assessed risk snapshots from the ledger under the current policy revision. They explain earlier decisions and never authorize a merge.
           type: array
@@ -1565,16 +1551,16 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ExpensiveIssue" }
         most_expensive_open_issues:
-          description: The ten open issue tickets with the highest known cost, most first. Kept as reported data; the dashboard does not rank or show money. Always an array, empty when no open ticket has a cost.
+          description: The same ranking as `expensive` under its older key, with fewer fields. `tokens` is prompt + completion + reasoning. Always an array.
           type: array
           items:
             type: object
-            required: [issue, issue_url, title, cost]
+            required: [issue, issue_url, title, tokens]
             properties:
               issue: { type: string }
               issue_url: { type: [string, "null"] }
               title: { type: string }
-              cost: { type: number }
+              tokens: { type: number }
         risk_assessments:
           description: Bounded, newest-first last-assessed risk snapshots from the ledger under the current policy revision. They explain earlier decisions and never authorize a merge.
           type: array
@@ -1597,7 +1583,6 @@ components:
           infra_failures,
           infra_by_kind,
           tokens,
-          cost,
           revert_rate,
         ]
       properties:
@@ -1618,7 +1603,7 @@ components:
         infra_failures: { type: number }
         infra_by_kind: { type: object, additionalProperties: { type: number } }
         tokens:
-          description: Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported one. Additive; replaces money on the dashboard.
+          description: Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported one.
           oneOf:
             - type: "null"
             - type: object
@@ -1628,9 +1613,6 @@ components:
                 completion: { type: [number, "null"] }
                 reasoning: { type: [number, "null"] }
                 total: { type: [number, "null"] }
-        cost:
-          description: The reported cost, kept as data; not a headline figure on the dashboard.
-          type: number
         revert_rate: { $ref: "#/components/schemas/RevertRate" }
     RevertRate:
       type: object
@@ -1681,7 +1663,9 @@ components:
         pr: { type: [number, "null"] }
         started: { type: [string, "null"] }
         finished: { type: [string, "null"] }
-        cost: { type: [number, "null"] }
+        cost:
+          description: The cost the ledger has for this run, unrounded and without a currency; null when unknown. No total is made of it.
+          type: [number, "null"]
         role:
           type: string
           enum: [planner, worker, reviewer, security_review]
@@ -1739,7 +1723,7 @@ components:
             at: { type: string }
         closed: { const: true }
         runs: { type: array, items: { $ref: "#/components/schemas/Run" } }
-        usage: { $ref: "#/components/schemas/IssueUsage" }
+        usage: { $ref: "#/components/schemas/IssueRunUsage" }
         usage_by_role:
           type: object
           additionalProperties: false
@@ -1754,7 +1738,7 @@ components:
       required: [state_links, blocked_by_stuck, blocked_by_epic_gaps, usage]
       properties:
         runs: { type: array, items: { $ref: "#/components/schemas/StatusRun" } }
-        usage: { $ref: "#/components/schemas/IssueUsage" }
+        usage: { $ref: "#/components/schemas/IssueRunUsage" }
         usage_by_role:
           description: Totals of the classified runs only, keyed by the role their configured route plays. Omitted when no run of the ticket has a role; a role with no reported metric has no entry.
           type: object
@@ -1765,13 +1749,12 @@ components:
             reviewer: { $ref: "#/components/schemas/RunUsage" }
             security_review: { $ref: "#/components/schemas/RunUsage" }
     RunUsage:
-      description: Sums over the runs of one role that reported the metric. A counter or a cost that no run reported is absent, an explicit zero is kept.
+      description: Sums over the runs of one role that reported the metric. A counter that no run reported is absent, an explicit zero is kept.
       type: object
       required: []
       additionalProperties: false
       properties:
         tokens: { $ref: "#/components/schemas/RunTokens" }
-        cost: { type: number }
     RunTokens:
       description: Sparse token counters; a counter no run reported is absent, an explicit zero is kept.
       type: object
@@ -1783,45 +1766,31 @@ components:
         cache_read: { type: number }
         cache_write: { type: number }
         reasoning: { type: number }
-    TokenTotals:
+    UsageBreakdown:
+      description: Token sums over the runs that reported them; absent when no run did (never 0). reported counts the runs with tokens.
       type: object
-      required: [prompt, completion, cache_read, cache_write, reasoning]
+      required: [runs, reported]
       properties:
-        prompt: { type: number }
-        completion: { type: number }
-        cache_read: { type: number }
-        cache_write: { type: number }
-        reasoning: { type: number }
-    UsageSum:
-      description: Sums over the runs that reported them; null when no run did (never 0). reported counts the runs with tokens.
-      type: object
-      required: [tokens, cost, runs, reported]
-      properties:
-        tokens:
-          oneOf:
-            - { $ref: "#/components/schemas/TokenTotals" }
-            - { type: "null" }
-        cost: { type: [number, "null"] }
+        tokens: { $ref: "#/components/schemas/RunTokens" }
         runs: { type: number }
         reported: { type: number }
-    IssueUsage:
-      $ref: "#/components/schemas/UsageSum"
+    IssueRunUsage:
+      $ref: "#/components/schemas/UsageBreakdown"
       type: object
       required: [by_kind]
       properties:
         by_kind:
           type: object
-          additionalProperties: { $ref: "#/components/schemas/UsageSum" }
+          additionalProperties: { $ref: "#/components/schemas/UsageBreakdown" }
     ExpensiveIssue:
       type: object
-      required: [issue, issue_url, title, rounds, tokens, cost, runs]
+      required: [issue, issue_url, title, rounds, tokens, runs]
       properties:
         issue: { type: string }
         issue_url: { type: [string, "null"] }
         title: { type: string }
         rounds: { type: number }
         tokens: { type: number }
-        cost: { type: [number, "null"] }
         runs: { type: number }
     RiskAssessment:
       type: object
