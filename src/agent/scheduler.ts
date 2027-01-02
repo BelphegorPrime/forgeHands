@@ -802,17 +802,6 @@ export class Scheduler {
   }
 
   async startJob(job: Job, now: number): Promise<boolean> {
-    const repositoryKey = job.event.repository.full_name.toLowerCase();
-    const credentialEntry = this.host.config.repositoryCredentials?.get(repositoryKey);
-    let enrolledForgeUrl: string | undefined;
-    if (credentialEntry) {
-      const binding = enrolledBinding(this.host.config, repositoryKey);
-      if (!binding.ok) {
-        this.host.logger.error(job.key + ': start held, repository credentials: ' + binding.reason);
-        return false;
-      }
-      enrolledForgeUrl = binding.url;
-    }
     // The dispatch attempt is timed from entry, but a span is emitted only after the eligibility and route checks below pass.
     const candidateAt = this.host.now();
     // A held release never reaches the ordinary route or RunWatcher. This path can only prepare a private draft.
@@ -857,6 +846,18 @@ export class Scheduler {
       if (job.legacyReleaseStop || job.legacyReleasePrepared) delete job.next_try;
       else job.next_try = this.host.now() + (outcome.status === 'pending' ? 30_000 : 60_000);
       return true;
+    }
+    // The binding gate runs after the isolated release branch and before any ordinary broker or conversation request.
+    const repositoryKey = job.event.repository.full_name.toLowerCase();
+    const credentialEntry = this.host.config.repositoryCredentials?.get(repositoryKey);
+    let enrolledForgeUrl: string | undefined;
+    if (credentialEntry) {
+      const binding = enrolledBinding(this.host.config, repositoryKey);
+      if (!binding.ok) {
+        this.host.logger.error(job.key + ': start held, repository credentials: ' + binding.reason);
+        return false;
+      }
+      enrolledForgeUrl = binding.url;
     }
     // A direct call must not bypass a control hold.
     if (controlBlocks(this.host.jobs, job)) {
