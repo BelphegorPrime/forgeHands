@@ -777,6 +777,8 @@ A setting that is left out sets no limit. A profile only narrows: it never picks
 
 Release plans and the isolated release preparation do not use the routes this way, so profiles do not limit them.
 
+**Workflow definitions (opt-in, nothing runs yet).** The same file may hold a `workflows` section. It is validated and compiled at startup, and `node tools/explain-workflows.ts CONFIG_FILE` prints the plans and their revisions. No stage is executed, and a file without the section is unchanged. See [Opt-in workflow definitions](docs/configuration.md#opt-in-workflow-definitions) and the [ADR](docs/adr/workflow-schema.md).
+
 ### Logical factories (opt-in)
 
 The same `factory_profiles` section may list `logical_factories`: operator-owned groups of repositories of one ForgeHands instance, each with a start budget of its own (epic #1607, #1619). An entry has an `id` (lowercase letters, digits and dashes; `default` is reserved), its `repositories` (`owner/repo` names from `ALLOWED_REPOS`) and optional `max_concurrent` and `max_starts_per_hour`.

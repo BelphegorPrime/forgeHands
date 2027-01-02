@@ -6,6 +6,10 @@ Binding operator decisions. Agents read this before asking the operator; a quest
 
 An opt-in list groups repositories into factories with their own limits for parallel runs and starts per hour, within the global limits. A run counts against the factory it started in. Job keys stay as they are, and users and their rights are not separated. See [the ADR](adr/logical-factories.md).
 
+## Workflows are defined in the trusted config file, and nothing runs them yet (2027-01-02, #177)
+
+An opt-in `workflows` section describes stages of existing routes and built-in checks. It is validated and compiled at the start and cannot set CI, merge, hold, reviewer or quota policy. An executor needs the open questions at the end of the ADR decided first. See [the ADR](adr/workflow-schema.md).
+
 ## The audit chain is anchored in a Forgejo repository, without a signature (2027-01-02, #1621)
 
 ForgeHands writes the newest audit link once an hour to a separate repository, with an account of its own that the agents cannot use. Checkpoints are not signed: the key would sit next to the ledger it protects. See [the ADR](adr/audit-anchor.md).
