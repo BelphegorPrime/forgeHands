@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ForgeRegistry, parseForgeInstances } from '#src/forge/instances.js';
+import { ForgeRegistry, parseForgeInstances, resolveForgeInstances } from '#src/forge/instances.js';
 import type { Forge } from '#src/types/forge.js';
 
 const env = {
@@ -79,4 +79,36 @@ test('the registry gives each instance its own forge and refuses a name it does 
   assert.deepEqual(registry.names(), ['alpha', 'beta']);
   assert.equal((registry.get('beta') as unknown as { name: string }).name, 'beta');
   assert.throws(() => registry.get('gamma'), /no forge server named gamma/);
+});
+
+test('two servers that name the same webhook secret value are refused at start, by entry and not by value', () => {
+  const shared = {
+    FORGE_A_TOKEN: 'token-for-a',
+    FORGE_A_SECRET: 'one-shared-secret-0123',
+    FORGE_B_TOKEN: 'token-for-b',
+    FORGE_B_SECRET: 'one-shared-secret-0123',
+  };
+  assert.throws(
+    () =>
+      parseForgeInstances(
+        [spec('alpha'), spec('beta', { tokenEnv: 'FORGE_B_TOKEN', webhookSecretEnv: 'FORGE_B_SECRET' })],
+        shared,
+      ),
+    (error: Error) =>
+      /forges\[1\] and forges\[0\] name the same webhook secret value/.test(error.message) &&
+      !error.message.includes('one-shared-secret'),
+  );
+});
+
+test('a config file without a forges list keeps the single server named default', () => {
+  const flat = {
+    FORGE_URL: 'https://alpha.example',
+    FORGE_TOKEN: 'token-for-flat',
+    FORGE_WEBHOOK_SECRET: 'secret-for-flat-0123',
+  };
+  const [only] = resolveForgeInstances(undefined, flat);
+  assert.equal(only.name, 'default');
+  assert.equal(only.url, 'https://alpha.example');
+  assert.equal(only.webhookSecret, 'secret-for-flat-0123');
+  assert.deepEqual(resolveForgeInstances(undefined, {}), []);
 });

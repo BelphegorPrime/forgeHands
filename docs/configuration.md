@@ -58,9 +58,12 @@ forges:
 Without `forges:`, the flat `forge` settings and `FORGE_TOKEN` name one server
 called `default`. Each entry is checked when the file is read: an unknown kind,
 a URL with a path, a missing environment variable or a secret shorter than 16
-characters stops the start and names the entry. Only the release path routes
-repositories to the named servers, through the `repositoryInstances` map below;
-webhooks and the other forge calls still use the flat `forge` settings.
+characters stops the start and names the entry. Each server has its own webhook
+secret, and two servers that name the same value stop the start too. With more
+than one server a delivery belongs to the server whose secret verifies it. Only
+the release merges of a server other than the flat one are handled, through the
+`repositoryInstances` map below; its other events start nothing. The other forge
+calls still use the flat `forge` settings.
 
 The [settings mapping](../src/runtime/config-schema.ts) lists all supported
 section fields and their legacy variable names. Duplicate keys, aliases,
@@ -130,7 +133,9 @@ enrolled starts and production repositories should not be enrolled yet. The
 release path (tag, release, artifact wait, deployment proposal) does read this
 map and writes through the named server when several are configured; a
 missing, ambiguous or unknown entry there refuses the release and never falls
-back to `default` (see README, Release and hotfix tickets).
+back to `default` (see README, Release and hotfix tickets). A release merge
+signed by a server other than the one its repository is bound to is refused
+with `webhook_origin_mismatch`.
 
 The exact roles are `worker`, `reviewer`, `managedReviewer` and `reader`. The
 `reader` role is the clone and read identity: it is decoded as its own credential

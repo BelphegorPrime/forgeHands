@@ -8,8 +8,8 @@ import type { NormalizeOptions, RiskDiff } from './contracts.ts';
  */
 export type ForgeKind = 'forgejo' | 'gitea' | 'gitlab' | 'github';
 
-/** What a forge client is built from: the name, kind, address and token of one forge server (see forge/instances.ts). */
-export type ForgeEndpoint = { name: string; kind: ForgeKind; url: string; token: string };
+/** One forge server as the release and webhook paths use it: its name, kind, address, token and webhook secret (see forge/instances.ts). */
+export type ForgeEndpoint = { name: string; kind: ForgeKind; url: string; token: string; webhookSecret: string };
 
 // The shapes below are what the core reads. A forge whose API looks different maps its answers into them (a GitLab merge request into a
 // PullRequest, a pipeline into a CommitStatus), so that the dispatcher and the merger never branch on the forge.

@@ -71,6 +71,7 @@ import type {
   ControlScope,
   DirectConfig,
   Fetch,
+  ForgeAccess,
   ForgeEvent,
   Job,
   Json,
@@ -1022,6 +1023,22 @@ export class Dispatcher {
   // A hand-over that is not about an event: the release watch hands a release pull request to a human. The same comment, label and count as any other.
   handOverTarget(target: HandoverTarget, text: string, options: HandOverOptions): Promise<boolean> {
     return handOver(this.handoverDeps(), target, text, options);
+  }
+
+  // The same hand-over written through another forge server (a release of a repository hosted there): its forge and address, never the flat ones.
+  handOverTargetVia(
+    access: ForgeAccess,
+    forge: Forge,
+    target: HandoverTarget,
+    text: string,
+    options: HandOverOptions,
+  ): Promise<boolean> {
+    return handOver(
+      { ...this.handoverDeps(), forge, config: { ...this.config, forgeAccess: access } },
+      target,
+      text,
+      options,
+    );
   }
 
   private handoverDeps(): HandoverDeps {

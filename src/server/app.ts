@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import { TLSSocket } from 'node:tls';
 import { join } from 'node:path';
@@ -223,17 +223,18 @@ export function createApp(
   // Only the webhook half of the forge is used here: the signature check and the event normalization.
   const transport = createTransport(config, send);
   const forge = createForge(config, transport);
-  // Release and hotfix tickets write through the forge instance that hosts the repository (releaseRouteOf). Each configured server gets
-  // its own client with its own token; with one server that is the flat forge, as before.
-  const releaseInstances = config.releaseTickets ? releaseEndpointsOf(config) : [];
-  const releaseForges = new ForgeRegistry(releaseInstances, (instance) =>
+  // Each configured server gets its own client with its own token; with one server that is the flat forge, as before. Release and hotfix
+  // tickets write through the server that hosts the repository (releaseRouteOf).
+  const endpoints = releaseEndpointsOf(config);
+  const several = endpoints.length > 1;
+  const endpointForges = new ForgeRegistry(endpoints, (instance) =>
     createConfiguredForge(
       { ...config, forge: instance.kind, forgeAccess: { url: instance.url, token: instance.token } },
       send,
     ),
   );
   const ticketForges = new Map(
-    releaseInstances.map((instance) => [instance.name, ticketForgeOf(releaseForges.get(instance.name))] as const),
+    endpoints.map((instance) => [instance.name, ticketForgeOf(endpointForges.get(instance.name))] as const),
   );
   // The release ticket state lives in the job ledger; the old `.release-tickets` directory is imported once (docs/UPGRADING.md).
   const ticketJournal = config.releaseTickets
@@ -243,23 +244,27 @@ export function createApp(
   // waits its own instance wrote. Only with release tickets and a dispatcher, whose hand-over it uses.
   const artifactWatches =
     config.releaseTickets && ticketJournal && dispatcher
-      ? releaseInstances.map(
+      ? endpoints.map(
           (instance) =>
             new ArtifactWatch({
               journal: ticketJournal,
               instance: instance.name,
               settingsOf: (repository) => config.releaseRepos.get(repository),
-              forge: releaseForges.get(instance.name),
+              forge: endpointForges.get(instance.name),
               forgeUrl: instance.url,
               send,
               dry: (repository) => isDry(config, repository),
-              // The dispatcher's hand-over writes through the flat forge only, so with several servers it is not sent (never to the wrong one).
+              // The hand-over is written through the server of this watch, so the human hears of it on the right forge.
               handover: (repository, number, text, reason) => {
-                if (releaseInstances.length !== 1) {
-                  logger.error('release hand-over not written: several forge servers are configured');
-                  return Promise.resolve();
-                }
-                return dispatcher!.handOverTarget({ repository, number, pullRequest: true }, text, { reason });
+                const target = { repository, number, pullRequest: true };
+                if (!several) return dispatcher!.handOverTarget(target, text, { reason });
+                return dispatcher!.handOverTargetVia(
+                  { url: instance.url, token: instance.token },
+                  endpointForges.get(instance.name),
+                  target,
+                  text,
+                  { reason },
+                );
               },
               logger,
             }),
@@ -376,7 +381,7 @@ export function createApp(
         config.controlToken,
         config.statusToken,
         config.forgeAccess?.token,
-        ...(config.forgeInstances ?? []).map((instance) => instance.token),
+        ...endpoints.flatMap((instance) => [instance.token, instance.webhookSecret]),
       ].filter((value): value is string => typeof value === 'string' && value.length > 0);
       const body = decodeResolveBody(raw.toString('utf8'), secrets);
       if (!body.ok) return json(res, 400, { error: body.error });
@@ -617,14 +622,36 @@ export function createApp(
     } catch (error) {
       return json(res, error.status || 400, { error: 'invalid_body' });
     }
-    if (!forge.verifyWebhook(config.forgejoSecret, raw, req.headers)) {
+    // With several servers each has its own secret, and the server whose secret verifies the delivery is its origin. One server keeps
+    // the flat check and its status codes.
+    let origin: ForgeEndpoint | null = null;
+    if (several) origin = signingServer(endpointForges, endpoints, raw, req.headers);
+    if (several ? origin === null : !forge.verifyWebhook(config.forgejoSecret, raw, req.headers)) {
       delivered('rejected_signature');
       return json(res, 401, { error: 'invalid_signature' });
     }
+    const eventForge = origin ? endpointForges.get(origin.name) : forge;
     const decodedBody = decodeJsonText(raw.toString('utf8'));
     if (!decodedBody.ok) return json(res, 400, { error: 'invalid_json' });
     const body = decodedBody.value;
-    const event = forge.eventName(req.headers);
+    const event = eventForge.eventName(req.headers);
+    // Only the flat server (named default, at the flat address and kind) reaches the ordinary path, which writes through the flat forge.
+    // Any other server of several gets its release merges and nothing else, so an event of it starts nothing.
+    const flatOrigin =
+      origin !== null &&
+      origin.name === 'default' &&
+      origin.url === config.forgeAccess?.url &&
+      origin.kind === config.forge;
+    if (origin && !flatOrigin) {
+      const releaseMerge =
+        event === 'pull_request' && config.releaseTickets && ticketJournal
+          ? normalizeMergedPull(body, config.allowedRepos)
+          : null;
+      if (!releaseMerge) {
+        delivered('ignored');
+        return json(res, 202, { status: 'ignored' });
+      }
+    }
     // After HMAC verification, drop label and audit-comment echoes from the dedicated control identity before
     // normal trigger discovery and label attribution. Its capability is not general event admission.
     if (config.priorityControl && (event === 'issues' || event === 'issue_comment')) {
@@ -1051,8 +1078,9 @@ export function createApp(
     if (config.releaseTickets && ticketJournal && event === 'pull_request') {
       const merged = normalizeMergedPull(body, config.allowedRepos);
       if (merged) {
-        const id = forge.deliveryId(req.headers, raw, event);
-        const key = merged.repository + ':' + id;
+        const id = eventForge.deliveryId(req.headers, raw, event);
+        // Deliveries of several servers are kept apart: the same delivery id on two servers is two deliveries.
+        const key = (origin ? origin.name + ':' : '') + merged.repository + ':' + id;
         const state = store.acquire(key);
         if (state === 'completed') {
           delivered('duplicate');
@@ -1067,11 +1095,14 @@ export function createApp(
             releaseLabel: config.releaseTickets.releaseLabel,
             hotfixLabel: config.releaseTickets.hotfixLabel,
           };
-          const route = releaseRouteOf(
+          let route = releaseRouteOf(
             merged.repository,
             ticketForges,
             config.repositoryInstanceRouting?.bindings ?? new Map(),
           );
+          // A delivery signed by one server may release only on the server that hosts the repository.
+          if (route.ok && origin && route.instance !== origin.name)
+            route = { ok: false, reason: 'webhook_origin_mismatch' };
           const outcome = route.ok
             ? await handleTicketMerge({
                 merge: merged,
@@ -1306,9 +1337,29 @@ export function createApp(
   return server;
 }
 
-// The forge servers the release path may write through: the trusted file's forges list, or the flat forge settings as the one server `default`.
+// The forge servers of the trusted file's forges list, or the flat forge settings as the one server `default`.
 function releaseEndpointsOf(config: DirectConfig): ForgeEndpoint[] {
   if (config.forgeInstances) return [...config.forgeInstances];
   if (!config.forgeAccess) return [];
-  return [{ name: 'default', kind: config.forge, url: config.forgeAccess.url, token: config.forgeAccess.token }];
+  return [
+    {
+      name: 'default',
+      kind: config.forge,
+      url: config.forgeAccess.url,
+      token: config.forgeAccess.token,
+      webhookSecret: config.forgejoSecret,
+    },
+  ];
+}
+
+// The server whose own webhook secret verifies the delivery, each compared by its kind's check. Secrets are distinct at start, so at
+// most one matches; none, or more than one, leaves the delivery without an origin.
+function signingServer(
+  forges: ForgeRegistry,
+  servers: readonly ForgeEndpoint[],
+  raw: Buffer,
+  headers: IncomingHttpHeaders,
+): ForgeEndpoint | null {
+  const signers = servers.filter((server) => forges.get(server.name).verifyWebhook(server.webhookSecret, raw, headers));
+  return signers.length === 1 ? signers[0] : null;
 }
