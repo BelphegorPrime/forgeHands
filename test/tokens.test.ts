@@ -55,11 +55,12 @@ const call = (prompt, completion, cache = 0, reasoning = 0, cacheWrite = 0) => (
 
 // OpenHands: each conversation has a state, a usage (stats.usage_to_metrics) and can answer a read with an error (`failRead`).
 function openhands() {
-  const world = { states: {}, usage: {}, failRead: false, started: 0 };
+  const world = { states: {}, usage: {}, failRead: false, failStart: false, started: 0 };
   world.send = async (url, request) => {
     const path = new URL(url).pathname;
     const reply = (status, value) => ({ ok: status >= 200 && status < 300, status, json: async () => value });
     if (request.method === 'POST' && path === '/api/conversations') {
+      if (world.failStart) return reply(503, {});
       world.started += 1;
       return reply(201, { id: 'conv-' + world.started });
     }
@@ -611,7 +612,7 @@ async function pollCost(t, job, observed, total, seen = undefined) {
   return stored;
 }
 
-test('errored retry conversation cost is replaced by the replacement conversation read', async () => {
+test('errored retry conversation cost is cleared only when the replacement conversation starts', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-cost-retry');
   t.oh.usage['conv-cost-retry'] = {
@@ -629,16 +630,29 @@ test('errored retry conversation cost is replaced by the replacement conversatio
   assert.equal(persisted.cost_seen, undefined);
 
   clock = job.next_try + 1;
+  t.oh.failStart = true;
   await t.dispatcher.tick();
-  assert.equal(job.status, 'running');
-  assert.notEqual(job.conversation_id, 'conv-cost-retry');
-  assert.equal(job.cost, 4, 'the previous value remains until the replacement conversation has a qualifying read');
-  assert.equal(job.cost_seen, 0);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.cost, 4, 'a failed start keeps the old cost until a replacement starts');
+  assert.equal(job.cost_seen, undefined);
   store = new JobStore(t.jobs.file);
   await store.load();
   persisted = store.jobs.get(job.id)!;
   assert.equal(persisted.cost, 4);
-  assert.equal(persisted.cost_seen, 0);
+  assert.equal(persisted.cost_seen, undefined);
+
+  t.oh.failStart = false;
+  clock = job.next_try + 1;
+  await t.dispatcher.tick();
+  assert.equal(job.status, 'running');
+  assert.notEqual(job.conversation_id, 'conv-cost-retry');
+  assert.equal(Object.hasOwn(job, 'cost'), false);
+  assert.equal(Object.hasOwn(job, 'cost_seen'), false);
+  store = new JobStore(t.jobs.file);
+  await store.load();
+  persisted = store.jobs.get(job.id)!;
+  assert.equal(Object.hasOwn(persisted, 'cost'), false);
+  assert.equal(Object.hasOwn(persisted, 'cost_seen'), false);
 
   await pollCost(t, job, 1, 1);
   await pollCost(t, job, 1, 1);
@@ -734,11 +748,14 @@ test('legacy stored cost and optional checkpoint are replaced rather than added 
   }
 });
 
-test('same-conversation resume replaces cost on polls and during settle', async () => {
+test('same-conversation resume keeps cost on a missing read and replaces it on eligible reads', async () => {
   const t = await setup();
   const id = 'conv-resume';
   const job = addRunning(t, 'ai:changes', id, { cost: 8, cost_seen: 2 });
   t.oh.states[id] = 'stuck';
+  const missing = await pollCost(t, job, undefined, 8, 2);
+  assert.equal(missing.resumed_from, 'stuck');
+  assert.equal(missing.conversation_id, id);
   const resumed = await pollCost(t, job, 3, 3);
   assert.equal(resumed.resumed_from, 'stuck');
   assert.equal(resumed.conversation_id, id);
