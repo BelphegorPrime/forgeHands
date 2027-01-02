@@ -108,17 +108,28 @@ Each range is two UTC dates, both inclusive. A run belongs to a range by its sta
 
 #### Measured effect
 
-Status: **pending** (recorded 2026-12-21). The one-week token comparison per run kind has not been run yet: it needs a week of factory data with `RUN_HISTORY=1` and a saved `/status.json` from before and after the switch. No numbers are recorded here until that run exists.
+Status: **measured on 2027-01-02, "no increase" is not confirmed.** Reviews after a green CI used about 17 % more tokens after `RUN_HISTORY=1` was set; for the other kinds no clear difference could be shown. The cause is open: ForgeHands 1.0.0-rc.9 and a new OpenHands version came on the same day.
 
-When it is run, the record holds the two date ranges, the command and one table per run kind:
-
-| Run kind | Before (range) tokens median / p75 | After (range) tokens median / p75 | Verdict |
-|---|---|---|---|
-| _(filled in by the operator)_ | | | |
+The switch entered the factory's configuration on 2026-12-12 at 13:44 UTC; that day is in neither range. The time of the rollout is not recorded.
 
 ```sh
-node scripts/token-compare.mjs status.json --before <from>..<to> --after <from>..<to>
+node scripts/token-compare.mjs status.json --before 2026-12-05..2026-12-11 --after 2026-12-13..2026-12-19
 ```
+
+| Run kind | Before: runs, median / p75 | After: runs, median / p75 | Median | Verdict |
+|---|---|---|---|---|
+| `ci_success` | 243, 623842 / 771296 | 135, 732564 / 959629 | +17 % | increased, cause open |
+| `epic_done` | 171, 733047 / 849849 | 68, 760789 / 977428 | +4 % | no clear difference |
+| `sensitive_review` | 59, 597780 / 728057 | 49, 561894 / 717182 | -6 % | no clear difference |
+| `pull_request` | 63, 1291907 / 2224232 | 19, 1267618 / 4497675 | -2 % | no clear difference |
+| `issue` | 634, 1045452 / 3063091 | 213, 1807501 / 5574941 | +73 % | not comparable, see below |
+| `ci_failure` | 6, 3428753 / 3914543 | 8, 2446530 / 3512025 | -29 % | too few runs |
+| `conflict` | 7, 503332 / 622517 | 3, 1457759 / 2702504 | +190 % | too few runs |
+| `main_red` | 2, 640001 / 876924 | 0, - / - | - | too few runs |
+
+- **"No clear difference"** means that the 95 % bootstrap interval of the ratio of the medians contains 1. For `ci_success` it is 1.08 to 1.32.
+- **`issue`** mixes workers and planners, and the iteration limits were raised on 2026-12-09. With only the runs from 2026-12-10 on as the earlier side, the worker route `ai:ready` shows +8 % (interval 0.81 to 1.95), which is no clear difference. `ci_success` stays at +18 % (1.07 to 1.29) in that comparison.
+- **Few runs after the switch:** 2026-12-05 has none, and 2026-12-15 to 2026-12-17 have 14 in all.
 
 **Coverage of the run lifecycle.** A delivery is recorded once per business identity: a ticket or pull request seen (`issue`) and each routing decision (`route`), accepted or refused. A repeated delivery adds nothing. A conversation start is recorded as an intent before the call and as an `accepted` or `rejected` outcome after it, linked by `causationId`; a start whose answer is lost stays an intent and is reported as an incomplete timeline after a restart. A dry run writes no dispatch record. A hold and its release are each one record per transition, not one per scheduler poll (`hold`). A retry gets its own attempt id, so two separate retries of one job are two records (`retry`), and a run's state change is recorded once per change (`state`). Records carry the ticket correlation (`owner/repo#<issue>`) or the pull request correlation (`owner/repo#pr<number>`), the attempt id and the exact revision when it is known; workflow revision and stage are left unset until those features record them.
 
