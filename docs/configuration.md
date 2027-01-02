@@ -60,9 +60,11 @@ called `default`. Each entry is checked when the file is read: an unknown kind,
 a URL with a path, a missing environment variable or a secret shorter than 16
 characters stops the start and names the entry. Each server has its own webhook
 secret, and two servers that name the same value stop the start too. With more
-than one server a delivery belongs to the server whose secret verifies it. Only
-the release merges of a server other than the flat one are handled, through the
-`repositoryInstances` map below; its other events start nothing. The other forge
+than one server a delivery belongs to the server whose secret verifies it. The
+server of the flat settings is known by `FORGE_WEBHOOK_SECRET` and its address,
+and its events work as before. Only the release merges of any other server are
+handled, through the `repositoryInstances` map below; its other events start
+nothing. The other forge
 calls still use the flat `forge` settings.
 
 The [settings mapping](../src/runtime/config-schema.ts) lists all supported

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createConfiguredForge } from '#src/forge/index.js';
 import { createApp } from '#src/server/app.js';
+import { TicketJournal } from '#src/release/ticket-journal.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { signPayload } from '#src/webhook/security.js';
 import { build, quiet, repo } from './helpers/direct.ts';
@@ -74,7 +75,13 @@ function fakeServers() {
 // Two servers in one ForgeHands: alpha hosts nothing bound, beta hosts the repository.
 async function fixture(
   t,
-  { bindings = new Map([[repo, 'beta']]), alphaSecret = ALPHA_SECRET, betaSecret = BETA_SECRET } = {},
+  {
+    bindings = new Map([[repo, 'beta']]),
+    alphaSecret = ALPHA_SECRET,
+    betaSecret = BETA_SECRET,
+    listed = ['alpha', 'beta'],
+    flatUrl = '',
+  } = {},
 ) {
   const fakes = fakeServers();
   const { config, dispatcher } = await build({
@@ -84,10 +91,11 @@ async function fixture(
     ALLOWED_REPOS: repo,
     RELEASE_TICKETS: '1',
   });
+  if (flatUrl) config.forgeAccess.url = flatUrl;
   config.forgeInstances = [
     { name: 'alpha', kind: 'forgejo', url: 'https://alpha.example', token: 'token-alpha', webhookSecret: alphaSecret },
     { name: 'beta', kind: 'forgejo', url: 'https://beta.example', token: 'token-beta', webhookSecret: betaSecret },
-  ];
+  ].filter((server) => listed.includes(server.name));
   config.repositoryInstanceRouting = {
     bindings,
     instances: new Map([
@@ -218,4 +226,42 @@ test('a hand-over of a release on the second server is written through that serv
   assert.equal(sent, true);
   assert.ok(writes(fakes.log('https://beta.example')).some((line) => line.endsWith('/issues/7/comments')));
   assert.deepEqual(fakes.log('https://alpha.example'), []);
+});
+
+const labelled = {
+  action: 'labeled',
+  repository: { full_name: repo },
+  label: { name: 'ai:ready' },
+  issue: { number: 9, title: 'T', body: 'B', state: 'open', labels: [{ name: 'ai:ready' }], user: { login: 'marcel' } },
+  sender: { login: 'marcel' },
+};
+
+test('an ordinary event signed with the flat secret is answered as with one server, whatever the list calls its servers', async (t) => {
+  const one = await fixture(t, { listed: [] });
+  const several = await fixture(t);
+  const secret = one.config.forgejoSecret;
+  const before = await one.post({ payload: labelled, event: 'issues', delivery: 'd-8', secret });
+  const after = await several.post({ payload: labelled, event: 'issues', delivery: 'd-8', secret });
+  assert.notEqual(before.status, 'ignored');
+  assert.deepEqual(after, before);
+});
+
+test('a listed server at another address that shares the flat secret is not the flat server', async (t) => {
+  const { config } = await build({});
+  const { post } = await fixture(t, { betaSecret: config.forgejoSecret });
+  const result = await post({ payload: labelled, event: 'issues', delivery: 'd-9', secret: config.forgejoSecret });
+  assert.deepEqual({ code: result.code, status: result.status }, { code: 202, status: 'ignored' });
+});
+
+test('a list with one server releases under the instance name default, so the release state in the ledger keeps its key', async (t) => {
+  const { post, config, dispatcher } = await fixture(t, {
+    listed: ['alpha'],
+    bindings: new Map(),
+    flatUrl: 'https://alpha.example',
+  });
+  const result = await post({ payload: merged(), delivery: 'd-10', secret: config.forgejoSecret });
+  assert.deepEqual({ code: result.code, status: result.status }, { code: 202, status: 'released' });
+  const journal = new TicketJournal(dispatcher.jobs, config.dataFile + '.release-tickets');
+  assert.ok(await journal.read('default', repo, 'v1.2.0', sha));
+  assert.equal(await journal.read('alpha', repo, 'v1.2.0', sha), null);
 });

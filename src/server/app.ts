@@ -622,27 +622,23 @@ export function createApp(
     } catch (error) {
       return json(res, error.status || 400, { error: 'invalid_body' });
     }
-    // With several servers each has its own secret, and the server whose secret verifies the delivery is its origin. One server keeps
-    // the flat check and its status codes.
-    let origin: ForgeEndpoint | null = null;
-    if (several) origin = signingServer(endpointForges, endpoints, raw, req.headers);
-    if (several ? origin === null : !forge.verifyWebhook(config.forgejoSecret, raw, req.headers)) {
+    // The flat secret is always accepted, as with one server. With several, the server whose own secret verifies the delivery is its origin.
+    const flatSigned = forge.verifyWebhook(config.forgejoSecret, raw, req.headers);
+    const origin = several ? signingServer(endpointForges, endpoints, raw, req.headers) : null;
+    if (!flatSigned && origin === null) {
       delivered('rejected_signature');
       return json(res, 401, { error: 'invalid_signature' });
     }
-    const eventForge = origin ? endpointForges.get(origin.name) : forge;
+    // Only the flat server reaches the ordinary path, which writes through the flat forge. It is known by its secret and address, not by
+    // its name in the list; a listed server at another address that shares the flat secret is not the flat server.
+    const flatOrigin = flatSigned && (origin === null || isFlatServer(origin, config));
+    const eventForge = origin && !flatOrigin ? endpointForges.get(origin.name) : forge;
     const decodedBody = decodeJsonText(raw.toString('utf8'));
     if (!decodedBody.ok) return json(res, 400, { error: 'invalid_json' });
     const body = decodedBody.value;
     const event = eventForge.eventName(req.headers);
-    // Only the flat server (named default, at the flat address and kind) reaches the ordinary path, which writes through the flat forge.
-    // Any other server of several gets its release merges and nothing else, so an event of it starts nothing.
-    const flatOrigin =
-      origin !== null &&
-      origin.name === 'default' &&
-      origin.url === config.forgeAccess?.url &&
-      origin.kind === config.forge;
-    if (origin && !flatOrigin) {
+    // Any other server gets its release merges and nothing else, so an event of it starts nothing.
+    if (!flatOrigin) {
       const releaseMerge =
         event === 'pull_request' && config.releaseTickets && ticketJournal
           ? normalizeMergedPull(body, config.allowedRepos)
@@ -1080,7 +1076,7 @@ export function createApp(
       if (merged) {
         const id = eventForge.deliveryId(req.headers, raw, event);
         // Deliveries of several servers are kept apart: the same delivery id on two servers is two deliveries.
-        const key = (origin ? origin.name + ':' : '') + merged.repository + ':' + id;
+        const key = (origin && !flatOrigin ? origin.name + ':' : '') + merged.repository + ':' + id;
         const state = store.acquire(key);
         if (state === 'completed') {
           delivered('duplicate');
@@ -1101,7 +1097,7 @@ export function createApp(
             config.repositoryInstanceRouting?.bindings ?? new Map(),
           );
           // A delivery signed by one server may release only on the server that hosts the repository.
-          if (route.ok && origin && route.instance !== origin.name)
+          if (route.ok && several && route.instance !== origin?.name)
             route = { ok: false, reason: 'webhook_origin_mismatch' };
           const outcome = route.ok
             ? await handleTicketMerge({
@@ -1337,9 +1333,16 @@ export function createApp(
   return server;
 }
 
-// The forge servers of the trusted file's forges list, or the flat forge settings as the one server `default`.
+// Whether a listed server is the one the flat forge settings name.
+function isFlatServer(server: ForgeEndpoint, config: DirectConfig): boolean {
+  const address = (url: string | undefined) => url?.replace(/\/+$/, '');
+  return server.kind === config.forge && address(server.url) === address(config.forgeAccess?.url);
+}
+
+// The servers of the trusted file's forges list when it names several. One server is always the flat settings under the name `default`,
+// whatever the list calls it, so the release state that an install already has in its ledger keeps its keys.
 function releaseEndpointsOf(config: DirectConfig): ForgeEndpoint[] {
-  if (config.forgeInstances) return [...config.forgeInstances];
+  if (config.forgeInstances && config.forgeInstances.length > 1) return [...config.forgeInstances];
   if (!config.forgeAccess) return [];
   return [
     {
