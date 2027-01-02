@@ -17,6 +17,8 @@ import {
 } from '#src/agent/preflight.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
+import { parseFactoryProfiles } from '#src/runtime/config/factory-profiles.js';
+import { CheckRegistry } from '#src/runtime/extensions.js';
 import { agentPull, buildWatched, ESCALATE, event, starts } from './helpers/direct.ts';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -313,6 +315,25 @@ test('a worker issue run that ends with max_iterations gets one more run with tw
   assert.match(t.comments()[0], /gets twice its iteration limit, once/);
   await t.dispatcher.tick();
   assert.equal(workerStarts().at(-1).body.max_iterations, 200);
+});
+
+test('a run that used up its iterations gets no doubled run when its factory profile leaves no room for it', async () => {
+  const t = await buildWatched(
+    { SPLIT_LABEL: 'ai:plan' },
+    { forgeRoutes: { '/pulls': [agentPull(70, 57)], '/pulls/70/files': [{ filename: 'src/f0.ts' }] } },
+  );
+  t.dispatcher.config.factoryProfiles = parseFactoryProfiles(
+    {
+      profiles: [{ id: 'standard', version: 1, max_iterations: 150 }],
+      factories: [{ repository: 'owner/hello', profile: 'standard' }],
+    },
+    new CheckRegistry(),
+  );
+  await t.dispatcher.enqueue(
+    event('ai:ready', 57, { issue: { number: 57, title: 'T', body: ticket({ files: 1 }), labels: [] } }),
+  );
+  await t.finish('max_iterations');
+  assert.equal(t.jobs.list().filter((job) => job.max_iterations_extended).length, 0);
 });
 
 test('after the extended run ends with max_iterations again, the third run goes on the escalate_to route, and its end goes to the planner as before', async () => {

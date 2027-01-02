@@ -20,11 +20,11 @@ function registry(): CheckRegistry {
 const profile = {
   id: 'standard',
   version: 2,
-  tier: 'strong',
+  allowed_tiers: ['strong', 'cheap'],
   max_iterations: 80,
   max_budget: 1.5,
   max_concurrent: 3,
-  overridable: ['max_budget', 'max_concurrent', 'tier'],
+  overridable: ['max_budget', 'max_concurrent', 'allowed_tiers'],
   checks: [{ id: 'fixture-check', version: 1 }],
 };
 
@@ -34,7 +34,7 @@ test('two repositories share one factory profile and keep their own authorized o
       profiles: [profile],
       factories: [
         { repository: 'Owner/Alpha', profile: 'standard', profile_version: 2, overrides: { max_budget: 0.5 } },
-        { repository: 'owner/beta', profile: 'standard', overrides: { tier: 'cheap', max_concurrent: 1 } },
+        { repository: 'owner/beta', profile: 'standard', overrides: { allowed_tiers: ['cheap'], max_concurrent: 1 } },
       ],
     },
     registry(),
@@ -43,8 +43,8 @@ test('two repositories share one factory profile and keep their own authorized o
   const beta = factoryOf(profiles, 'owner/BETA');
   assert.equal(alpha?.limits.maxBudget, 0.5);
   assert.equal(alpha?.limits.maxIterations, 80);
-  assert.equal(alpha?.limits.tier, 'strong');
-  assert.equal(beta?.limits.tier, 'cheap');
+  assert.deepEqual(alpha?.limits.allowedTiers, ['cheap', 'strong']);
+  assert.deepEqual(beta?.limits.allowedTiers, ['cheap']);
   assert.equal(beta?.limits.maxConcurrent, 1);
   assert.equal(beta?.limits.maxBudget, 1.5);
   assert.equal(alpha?.profile, 'standard');
@@ -73,9 +73,9 @@ test('a factory revision is the same for the same profile and overrides and chan
 test('a repository override that is not listed as overridable is refused', () => {
   const raw = {
     profiles: [{ ...profile, overridable: ['max_budget'] }],
-    factories: [{ repository: 'a/b', profile: 'standard', overrides: { tier: 'cheap' } }],
+    factories: [{ repository: 'a/b', profile: 'standard', overrides: { allowed_tiers: ['cheap'] } }],
   };
-  assert.throws(() => parseFactoryProfiles(raw, registry()), /may not override tier in profile standard/);
+  assert.throws(() => parseFactoryProfiles(raw, registry()), /may not override allowed_tiers in profile standard/);
 });
 
 test('an override that relaxes a profile limit is refused, and a tighter one is accepted', () => {
@@ -171,4 +171,45 @@ test('a factory revision changes when its override changes', () => {
     r,
   );
   assert.notEqual(factoryOf(plain, 'a/b')?.revision, factoryOf(tighter, 'a/b')?.revision);
+});
+
+test('an allowed_tiers override may only narrow the list of the profile', () => {
+  const withTiers = (allowed: unknown, override: unknown) =>
+    factoryOf(
+      parseFactoryProfiles(
+        {
+          profiles: [{ id: 'standard', version: 1, allowed_tiers: allowed, overridable: ['allowed_tiers'] }],
+          factories: [{ repository: 'a/b', profile: 'standard', overrides: { allowed_tiers: override } }],
+        },
+        registry(),
+      ),
+      'a/b',
+    )?.limits.allowedTiers;
+  assert.deepEqual(withTiers(['free', 'cheap'], ['free']), ['free']);
+  assert.deepEqual(
+    withTiers(undefined, ['free']),
+    ['free'],
+    'a profile without a list allows every tier, so a list narrows it',
+  );
+  assert.throws(
+    () => withTiers(['free', 'cheap'], ['free', 'strong']),
+    /may not allow a tier that the profile does not/,
+  );
+  assert.throws(() => withTiers(['free'], []), /at least one tier/);
+  assert.throws(() => withTiers('free', ['free']), /must be a list/);
+  assert.throws(() => withTiers(['free', 'free'], ['free']), /lists a tier twice/);
+  assert.throws(() => withTiers(['not a tier'], ['free']), /letters, digits/);
+});
+
+test('a profile that leaves a limit out sets none, and the order of its tiers does not change the revision', () => {
+  const of = (extra: Record<string, unknown>) =>
+    factoryOf(
+      parseFactoryProfiles(
+        { profiles: [{ id: 'p', version: 1, ...extra }], factories: [{ repository: 'a/b', profile: 'p' }] },
+        registry(),
+      ),
+      'a/b',
+    );
+  assert.deepEqual(of({})?.limits, { allowedTiers: null, maxIterations: null, maxBudget: null, maxConcurrent: null });
+  assert.equal(of({ allowed_tiers: ['free', 'cheap'] })?.revision, of({ allowed_tiers: ['cheap', 'free'] })?.revision);
 });

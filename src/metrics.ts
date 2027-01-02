@@ -154,6 +154,7 @@ const IDLE_REASONS = [
   'control',
   'cycle',
   'stuck',
+  'profile',
 ] as const;
 const CLONE_BREAKER_VALUES: Record<BreakerState, number> = { closed: 0, half_open: 1, open: 2 };
 const HISTOGRAM = {

@@ -12,6 +12,7 @@ import { agentBranch, pullBranch } from './bot.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { classifyCloneHandback } from './clone-handback.ts';
 import { controlBlocks } from './control.ts';
+import { routeWithin } from './factory-routes.ts';
 import { classifyHandback, type HandbackRouter, handbackOf } from './handback.ts';
 import { retryInfra } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
@@ -778,7 +779,7 @@ export class DeliveryCheck {
   // run. The escalated run keeps delivery_retry, so when it also ends empty the human is called at once (no third run). Returns true when queued.
   escalateDelivery(job: Job): boolean {
     // The route the ticket was started with (job.label): a run on the fallback route (job.fell_back) escalates like any other.
-    const route = this.host.config.routes.get(job.label);
+    const route = routeWithin(this.host.config, job.event.repository.full_name, this.host.config.routes.get(job.label));
     if (!this.host.config.failureEscalate || !route?.escalateTo || job.escalated) return false;
     Object.assign(job, {
       status: 'queued',

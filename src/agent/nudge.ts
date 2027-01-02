@@ -77,7 +77,8 @@ export class Nudger {
       this.host.logger.error(job.key + ': actions not counted, no nudge yet (' + error.message + ')');
       return false;
     }
-    const max = route.maxIterations;
+    // The run's own pinned limit counts, not the profile as it is now: a restart may have changed it while the run went on.
+    const max = Math.min(route.maxIterations, job.factory?.max_iterations ?? Infinity);
     if (used < Math.ceil((max * this.host.config.nudgeAtPercent) / 100)) return false;
     let pushed: boolean;
     try {

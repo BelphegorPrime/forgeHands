@@ -73,7 +73,7 @@ export class IdleReporter {
         reasons.could_start += 1;
         continue;
       }
-      reasons[hold.reason] += 1;
+      reasons[hold.reason] = (reasons[hold.reason] ?? 0) + 1;
       if (hold.reason === 'quota' && hold.tier) tiers.add(hold.tier);
     }
     return { reasons, tiers: [...tiers].sort(), cycles: cycles.map(cycleText) };
@@ -156,8 +156,9 @@ export class IdleReporter {
     if (!minutes || !this.idle) return;
     const { reasons, tiers, cycles } = this.idle;
     // A dependency cycle is not a normal chain: its jobs count as a hold too (the notification names the tickets).
-    if (!(reasons.quota + reasons.disk + reasons.hourly + reasons.concurrency + reasons.could_start + reasons.cycle))
-      return;
+    // A tier the factory profile does not allow is one as well: nothing but the operator ends that wait.
+    const { quota, disk, hourly, concurrency, could_start, cycle, profile = 0 } = reasons;
+    if (!(quota + disk + hourly + concurrency + could_start + cycle + profile)) return;
     if (this.host.jobs.list('running').length || now - this.host.lastStart < minutes * 60000) return;
     if (this.stallAlertAt !== null && now - this.stallAlertAt < STALL_REPEAT_MS) return;
     if (!this.host.notifier.wants('stalled')) return;

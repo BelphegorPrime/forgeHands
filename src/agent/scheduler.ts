@@ -14,6 +14,7 @@ import {
   readHotfixWorker,
   storedHotfixForPull,
 } from '../release/hotfix/worker.ts';
+import { factoryOf } from '../runtime/config/factory-profiles.ts';
 import { advanceLegacyRelease } from '../release/legacy-scheduler.ts';
 import type { AuditEvent, AuditInput, AuditScope, AuditSnapshot } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
@@ -42,6 +43,7 @@ import { activeLimitOverride, activeRuntimeLimits, type LimitOverrides } from '.
 import type { DeliveryCheck } from './delivery.ts';
 import { verifyReviewerIdentity } from './epic-reviewer-identity.ts';
 import { credentialRoleOf, enrolledStartSecrets, managedReviewerSecrets } from './epic-reviewer-start.ts';
+import { factoryPin, routeWithin, tierAllowed } from './factory-routes.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
@@ -520,7 +522,11 @@ export class Scheduler {
   // When a job that hit a quota hold may start again: the earliest end of the holds of the routes it can run on (its own or escalated route
   // and that route's fallback), or undefined when one of them is free now (a fallback takes over at once).
   earliestStart(job: Job, now: number): number | undefined {
-    const base = this.host.escalationTarget(job) ?? this.host.route(job.label);
+    const base = routeWithin(
+      this.host.config,
+      job.event.repository.full_name,
+      this.host.escalationTarget(job) ?? this.host.route(job.label),
+    );
     const tiers = [
       base.tier,
       ...(base.fallbackTo && this.host.config.routes.get(base.fallbackTo)
@@ -689,21 +695,31 @@ export class Scheduler {
     return activeRuntimeLimits(this.host.jobs, now)?.values;
   }
 
-  // The limit that keeps a queued job from starting now, checked in this order, or null when it may start: a `pause` or `drain` control hold that matches the job, the clone breaker (no start while it
+  // The limit that keeps a queued job from starting now, checked in this order, or null when it may start: a `pause` or `drain` control hold that matches the job, a tier its factory profile does not allow, the clone breaker (no start while it
   // is open, and only the one half-open trial when its hold has passed), low disk space (DISK_MIN_FREE_GB, running jobs are not touched), the
-  // global concurrency, the quota hold of its tier (`tier` is that tier), the concurrency of its tier, the hourly limit.
+  // global concurrency, the concurrency its factory profile gives the repository, the quota hold of its tier (`tier` is that tier), the concurrency of its tier, the hourly limit.
   holdOf(
     job: Job,
     now: number,
     readOnly = false,
   ): {
-    reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly';
+    reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly' | 'profile';
     tier?: string;
-    scope?: 'global' | 'tier';
+    scope?: 'global' | 'tier' | 'repository';
   } | null {
     const blocked = controlBlocks(this.host.jobs, job);
     if (!readOnly) this.noteControlGate(job, blocked, now);
     if (blocked) return { reason: 'control' };
+    // A route of a tier the repository's factory profile does not allow never starts, whatever is free. It is not moved to another route:
+    // the operator chose both, and the queue names the tier. The own tier is judged, before a quota could put the job on its fallback.
+    // A held release runs isolated and uses no route, so a profile does not hold it.
+    const factory = isHeldRelease(this.host.config, job)
+      ? undefined
+      : factoryOf(this.host.config.factoryProfiles, job.event.repository.full_name);
+    if (factory) {
+      const own = this.host.escalationTarget(job) ?? this.host.route(job.label);
+      if (!tierAllowed(factory, own.tier)) return { reason: 'profile', tier: own.tier };
+    }
     const clone = this.host.cloneBreaker;
     if (readOnly ? clone.wouldBlock(now) : clone.holds() && !clone.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
@@ -711,6 +727,13 @@ export class Scheduler {
     const limits = this.activeLimits(now);
     if (running.length >= (limits?.max_concurrent ?? this.host.config.maxConcurrent))
       return { reason: 'concurrency', scope: 'global' };
+    const ofRepository = factory?.limits.maxConcurrent ?? null;
+    if (
+      ofRepository !== null &&
+      running.filter((other) => other.event.repository.full_name.toLowerCase() === factory!.repository).length >=
+        ofRepository
+    )
+      return { reason: 'concurrency', scope: 'repository' };
     const effective = this.host.effectiveRoute(job, now).route;
     const tier = effective.tier;
     if ((this.cooldowns.get(tier) || 0) > now || !this.host.providerBreaker.canStart(tier))
@@ -1025,9 +1048,12 @@ export class Scheduler {
     const trial = !dry && this.host.cloneBreaker.holds() && this.host.cloneBreaker.trialReady();
     if (trial && !(await this.host.admitCloneTrial(job.id))) return false;
     let confirmed = false;
-    const route = this.host.route(job.label);
+    const factory = factoryOf(this.host.config.factoryProfiles, repository);
+    const route = routeWithin(this.host.config, repository, this.host.route(job.label));
     // The last round goes to the stronger profile of "escalate_to": same branch, same kind, same prompt and the limits of its own route.
     const target = this.host.escalationTarget(job);
+    // A profile that forbids the escalation tier since the job was queued puts the run back on its own route; the status must not say otherwise.
+    if (factory && !target) delete job.escalated;
     if (target && !job.escalated) {
       job.escalated = true;
       this.host.logger.error(
@@ -1208,7 +1234,7 @@ export class Scheduler {
       workspace: { working_dir: this.host.config.workspaceDir },
       agent_profile_id: managedReviewer ? managedReviewer.profile : effective.profile,
       // An extended run (see iterationStep) gets twice its route's limit once; every other run gets the limit of its route.
-      max_iterations: iterationLimitOf(route.maxIterations, job),
+      max_iterations: iterationLimitOf(route.maxIterations, job, factory?.limits.maxIterations),
       tags: {
         source: 'forgehands',
         ...(job.event.bot ? { bot: 'dependency' } : { issue: String(job.event.issue.number) }),
@@ -1242,9 +1268,7 @@ export class Scheduler {
                 history,
                 base,
                 discussion,
-                enrolledForgeUrl
-                  ? forgeTraits(this.host.config).cloneUrl(enrolledForgeUrl, repositoryKey)
-                  : undefined,
+                enrolledForgeUrl ? forgeTraits(this.host.config).cloneUrl(enrolledForgeUrl, repositoryKey) : undefined,
               ) +
               handbackLine(job) +
               stallLine(job.event) +
@@ -1303,6 +1327,8 @@ export class Scheduler {
     // A dry run judges and schedules as usual, but starts nothing: the job ends as `dry` with the message the agent would have got.
     // `started` stays set so that the hourly limit and the round count behave as live.
     if (dry) {
+      if (factory) job.factory = factoryPin(factory);
+      else delete job.factory;
       Object.assign(job, {
         status: 'dry',
         started: now,
@@ -1433,6 +1459,7 @@ export class Scheduler {
       Object.assign(job, {
         status: 'running',
         conversation_id: created.id,
+        factory: factory && factoryPin(factory),
         started: now,
         error: undefined,
         round_start_head: roundStartHead,

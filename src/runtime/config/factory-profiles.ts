@@ -1,50 +1,32 @@
 import { createHash } from 'node:crypto';
 import { isRecord } from '../../utils/records.ts';
-import type { CheckRegistry, PinnedCheck } from '../extensions.ts';
+import type {
+  FactoryLimitKey,
+  FactoryLimits,
+  FactoryProfile,
+  FactoryProfiles,
+  PinnedCheck,
+  ResolvedFactory,
+} from '../../types/factory.ts';
+import type { CheckRegistry } from '../extensions.ts';
 import { positiveInt, REPO } from './primitives.ts';
 
 // Operator-owned factory profiles (epic #1607, #1618). They come from the trusted config file only, never from a repository, and a profile
 // can be reused by several repositories. A repository may override only the limits its profile lists as overridable, and only to tighten them.
 
-export const FACTORY_LIMIT_KEYS = ['tier', 'max_iterations', 'max_budget', 'max_concurrent'] as const;
-export type FactoryLimitKey = (typeof FACTORY_LIMIT_KEYS)[number];
-
-export type FactoryLimits = {
-  tier: string;
-  maxIterations: number;
-  maxBudget: number | null;
-  maxConcurrent: number | null;
-};
-
-export type FactoryProfile = {
-  id: string;
-  version: number;
-  limits: FactoryLimits;
-  overridable: FactoryLimitKey[];
-  checks: PinnedCheck[];
-};
-
-/** The effective settings of one repository: its profile with its authorized overrides applied, and a revision that changes with any of it. */
-export type ResolvedFactory = {
-  repository: string;
-  profile: string;
-  profileVersion: number;
-  limits: FactoryLimits;
-  checks: PinnedCheck[];
-  revision: string;
-};
-
-export type FactoryProfiles = {
-  profiles: FactoryProfile[];
-  factories: ResolvedFactory[];
-};
+export const FACTORY_LIMIT_KEYS: readonly FactoryLimitKey[] = [
+  'allowed_tiers',
+  'max_iterations',
+  'max_budget',
+  'max_concurrent',
+];
 
 const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const TIER = /^[a-z0-9_-]{1,50}$/i;
 const PROFILE_KEYS = [
   'id',
   'version',
-  'tier',
+  'allowed_tiers',
   'max_iterations',
   'max_budget',
   'max_concurrent',
@@ -53,26 +35,31 @@ const PROFILE_KEYS = [
 ];
 const FACTORY_KEYS = ['repository', 'profile', 'profile_version', 'overrides'];
 
-// Missing values keep the defaults of LABEL_ROUTES, so a profile reads like a route.
 function limitValue(key: FactoryLimitKey, value: unknown, name: string): FactoryLimits[keyof FactoryLimits] {
-  if (key === 'tier') {
-    if (typeof value !== 'string' || !TIER.test(value))
-      throw new Error(name + ' needs a tier of letters, digits, dash or underscore');
-    return value;
+  if (key === 'allowed_tiers') {
+    // An empty list would hold every run of the repository, which is never what a missing tier name should do.
+    if (!Array.isArray(value) || value.length === 0) throw new Error(name + ' must be a list of at least one tier');
+    for (const tier of value)
+      if (typeof tier !== 'string' || !TIER.test(tier))
+        throw new Error(name + ' needs tiers of letters, digits, dash or underscore');
+    if (new Set(value).size !== value.length) throw new Error(name + ' lists a tier twice');
+    return [...(value as string[])].sort();
   }
   if (key === 'max_budget') {
     if (typeof value !== 'number' || !Number.isFinite(value) || !(value > 0))
       throw new Error(name + ' must be a number above 0');
     return value;
   }
-  if (key === 'max_iterations') return positiveInt(value, 100, name, 1000) as number;
-  return positiveInt(value, null, name, 100);
+  return positiveInt(value, null, name, key === 'max_iterations' ? 1000 : 100);
 }
 
 function limitsOf(entry: Record<string, unknown>, name: string): FactoryLimits {
   return {
-    tier: entry.tier === undefined ? 'default' : (limitValue('tier', entry.tier, name + ' tier') as string),
-    maxIterations: limitValue('max_iterations', entry.max_iterations, name + ' max_iterations') as number,
+    allowedTiers:
+      entry.allowed_tiers === undefined
+        ? null
+        : (limitValue('allowed_tiers', entry.allowed_tiers, name + ' allowed_tiers') as string[]),
+    maxIterations: limitValue('max_iterations', entry.max_iterations, name + ' max_iterations') as number | null,
     maxBudget:
       entry.max_budget === undefined
         ? null
@@ -97,7 +84,7 @@ function revisionOf(profile: FactoryProfile, limits: FactoryLimits, checks: read
   const canonical = JSON.stringify([
     profile.id,
     profile.version,
-    [limits.tier, limits.maxIterations, limits.maxBudget, limits.maxConcurrent],
+    [limits.allowedTiers, limits.maxIterations, limits.maxBudget, limits.maxConcurrent],
     checks.map((check) => [check.id, check.version, check.revision]),
   ]);
   return createHash('sha256').update(canonical).digest('hex');
@@ -162,14 +149,19 @@ function resolveFactory(entry: unknown, profiles: ReadonlyMap<string, FactoryPro
       throw new Error(name + ' may not override ' + key + ' in profile ' + profile.id);
     const override = limitValue(key as FactoryLimitKey, value, name + ' ' + key);
     // A repository may only tighten a limit: a higher value than the profile's would relax it.
-    if (key === 'tier') limits.tier = override as string;
-    else if (key === 'max_budget') {
+    if (key === 'allowed_tiers') {
+      const allowed = profile.limits.allowedTiers;
+      if (allowed !== null && (override as string[]).some((tier) => !allowed.includes(tier)))
+        throw new Error(name + ' may not allow a tier that the profile does not allow');
+      limits.allowedTiers = override as string[];
+    } else if (key === 'max_budget') {
       const limit = profile.limits.maxBudget;
       if (limit !== null && (override as number) > limit)
         throw new Error(name + ' may not raise max_budget above the profile');
       limits.maxBudget = override as number;
     } else if (key === 'max_iterations') {
-      if ((override as number) > profile.limits.maxIterations)
+      const limit = profile.limits.maxIterations;
+      if (limit !== null && (override as number) > limit)
         throw new Error(name + ' may not raise max_iterations above the profile');
       limits.maxIterations = override as number;
     } else {

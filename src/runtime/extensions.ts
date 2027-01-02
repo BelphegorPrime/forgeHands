@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { CheckSelection, PinnedCheck } from '../types/factory.ts';
 
 // The capabilities a trusted check may declare. The closed list is the contract: a check cannot ask for anything the list does not name.
 export const CHECK_CAPABILITIES = ['forge-read'] as const;
@@ -18,9 +19,6 @@ export type WorkflowCheck = {
   run(input: unknown, signal: AbortSignal): Promise<unknown>;
 };
 
-export type CheckSelection = { id: string; version: number };
-/** A selection fixed to the revision of the check it named, so a run keeps the behaviour it was started with. */
-export type PinnedCheck = CheckSelection & { revision: string };
 /** Only operator configuration (the trusted file and env) is an operator source; a repository's own files never are. */
 export type SelectionSource = 'operator' | 'repository';
 

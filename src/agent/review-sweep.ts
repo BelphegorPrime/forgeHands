@@ -8,6 +8,7 @@ import { redact } from '../utils/redact.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
 import { agentBranch, isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import type { OrphanConflictOutcome } from './branch-refresh.ts';
+import { routeWithin } from './factory-routes.ts';
 import { quoteOf } from './handback.ts';
 import type { EpicSweepHooks } from './epic-sweep.ts';
 import { sweepEpics } from './epic-sweep.ts';
@@ -694,7 +695,8 @@ export class ReviewSweep {
         continue;
       }
       // Below the threshold: start it once more, on the escalate_to of its route when there is one, else on its own route.
-      const target = route.escalateTo && this.config.routes.has(route.escalateTo) ? route.escalateTo : last.label;
+      const escalateTo = routeWithin(this.config, name, route).escalateTo;
+      const target = escalateTo && this.config.routes.has(escalateTo) ? escalateTo : last.label;
       let status = 'failed';
       try {
         status = (await this.enqueue(this.stallEvent(last.event, target))).status;

@@ -1,0 +1,38 @@
+/** A workflow check as a configuration names it. */
+export type CheckSelection = { id: string; version: number };
+/** A selection fixed to the revision of the check it named, so a run keeps the behaviour it was started with. */
+export type PinnedCheck = CheckSelection & { revision: string };
+
+export type FactoryLimitKey = 'allowed_tiers' | 'max_iterations' | 'max_budget' | 'max_concurrent';
+
+/** The limits of a profile. Null means the profile sets none, so the limit of the route applies alone. */
+export type FactoryLimits = {
+  /** The tiers a run of the repository may use, sorted; a route of any other tier does not start. */
+  allowedTiers: string[] | null;
+  maxIterations: number | null;
+  maxBudget: number | null;
+  maxConcurrent: number | null;
+};
+
+export type FactoryProfile = {
+  id: string;
+  version: number;
+  limits: FactoryLimits;
+  overridable: FactoryLimitKey[];
+  checks: PinnedCheck[];
+};
+
+/** The effective settings of one repository: its profile with its authorized overrides applied, and a revision that changes with any of it. */
+export type ResolvedFactory = {
+  repository: string;
+  profile: string;
+  profileVersion: number;
+  limits: FactoryLimits;
+  checks: PinnedCheck[];
+  revision: string;
+};
+
+export type FactoryProfiles = {
+  profiles: FactoryProfile[];
+  factories: ResolvedFactory[];
+};

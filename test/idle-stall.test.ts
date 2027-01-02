@@ -479,7 +479,7 @@ test('the status JSON carries the idle state only while work waits, with the tie
   );
 });
 
-test('the idle gauge carries the ten reasons (a clone breaker hold, stuck: a wait behind a blocked pull request, see stuck.ts), zero while nothing waits', async () => {
+test('the idle gauge carries the eleven reasons (a clone breaker hold, stuck: a wait behind a blocked pull request, see stuck.ts), zero while nothing waits', async () => {
   const t = await setup();
   t.dispatcher.scheduler.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
@@ -505,6 +505,7 @@ test('the idle gauge carries the ten reasons (a clone breaker hold, stuck: a wai
       ['control', 0],
       ['cycle', 0],
       ['stuck', 0],
+      ['profile', 0],
     ],
   );
   const idle = gaugeSamples(t.config, t.jobs, t.dispatcher.scheduler.cooldowns, clock, null, null).filter(
