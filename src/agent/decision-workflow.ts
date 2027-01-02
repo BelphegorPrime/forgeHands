@@ -10,6 +10,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { agentBranch } from './bot.ts';
 import type { HandbackKind } from './handback.ts';
+import { ticketKeyOf } from './handover.ts';
 import { decisionAuditInput } from './operator-audit.ts';
 import { ACTIVE_STATUSES } from './run-states.ts';
 
@@ -403,7 +404,7 @@ export class DecisionWorkflow {
       return 'decision_not_resumed';
     const source = this.startSourceBlocker(record, job) ?? this.evidenceBlocker(record);
     if (source) return source;
-    return this.startForgeBlocker(record);
+    return this.startForgeBlocker(record, job);
   }
 
   // The queued job is the one the queue write named: same key, same issue, and the decision ID that the write stored on it. The
@@ -418,25 +419,69 @@ export class DecisionWorkflow {
     return null;
   }
 
-  // The live forge at the start: the head, an open issue and no hold, as for an answer. A block of the issue is exempt only when the
-  // ForgeHands comment that handed the ticket back names this decision; any other block refuses. Unreadable inputs fail closed.
-  private async startForgeBlocker(record: DecisionRecord): Promise<string | null> {
+  // The live forge at the start: the head, an open issue and no hold, as for an answer. A block of the issue is exempt only when it is the
+  // very block that the hand-back of this run put on; any other block refuses. Unreadable inputs fail closed.
+  private async startForgeBlocker(record: DecisionRecord, job: Job): Promise<string | null> {
     const blocker = await this.retryBlocker(record);
     if (blocker) return blocker;
     try {
       const issue = await this.deps.forge.getIssue(record.repository, record.issue);
       const names = (Array.isArray(issue?.labels) ? issue.labels : []).map((label) => label?.name);
       if (!names.includes(this.deps.config.blockedLabel)) return null;
-      const agent = (await this.deps.forge.agentLogin?.()) ?? null;
-      if (!agent) return 'forge_unavailable';
-      const comments = await this.deps.forge.listComments(record.repository, record.issue, 100);
-      const handback = comments.some(
-        (entry) =>
-          String(entry.user?.login || '').toLowerCase() === agent && String(entry.body ?? '').includes(record.id),
-      );
-      return handback ? null : 'blocked';
+      const own = job.handback_block;
+      // A later hand-over of the ticket finds the label already on, so the forge records no new label event; the ledger knows about it.
+      if (!own || this.lastHandover(job) !== own.at) return 'blocked';
+      const events = await this.deps.forge.labelEvents?.(record.repository, record.issue, 'issue');
+      if (!events) return 'forge_unavailable';
+      const latest = events.filter((entry) => entry.label === this.deps.config.blockedLabel).at(-1);
+      return latest?.action === 'add' && latest.id === own.id ? null : 'blocked';
     } catch {
       return 'forge_unavailable';
+    }
+  }
+
+  // When the ticket of the job was last handed to a human (handover.ts keeps it on the ticket's newest job); 0 when it never was.
+  private lastHandover(job: Job): number {
+    const prefix = ticketKeyOf(job.event) + ':';
+    const ticket = this.deps.jobs.list().filter((entry) => entry.key.startsWith(prefix));
+    return Math.max(0, ...ticket.map((entry) => entry.blocked_at ?? 0));
+  }
+
+  /** The newest label event of the issue, read before the hand-over puts its block on. Null when the forge cannot say. */
+  async blockWatermark(job: Job): Promise<number | null> {
+    try {
+      const events = await this.deps.forge.labelEvents?.(
+        job.event.repository.full_name,
+        job.event.issue.number,
+        'issue',
+      );
+      return events ? (events.at(-1)?.id ?? 0) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The block that the hand-over after this watermark put on the issue. Undefined unless the forge shows exactly one change of the blocked
+   * label since then, an add by ForgeHands itself: a label that was already on, or that somebody else touched, is not this hand-back's.
+   */
+  async originatingBlock(job: Job, watermark: number): Promise<Job['handback_block']> {
+    const { forge, config, logger } = this.deps;
+    const repository = job.event.repository.full_name;
+    const number = job.event.issue.number;
+    try {
+      const agent = (await forge.agentLogin?.()) ?? null;
+      const events = (await forge.labelEvents?.(repository, number, 'issue')) ?? [];
+      const since = events.filter((entry) => entry.id > watermark && entry.label === config.blockedLabel);
+      const [block] = since;
+      if (!agent || since.length !== 1 || block.action !== 'add' || block.actor !== agent) return undefined;
+      return { id: block.id, at: this.lastHandover(job) };
+    } catch (error) {
+      logger.error(
+        repository + '#' + number + ': the block of the hand-back is not recorded:',
+        (error as Error).message,
+      );
+      return undefined;
     }
   }
 
@@ -621,7 +666,8 @@ export class DecisionWorkflow {
       if (!agent) return false;
       const comments = await this.deps.forge.listComments(record.repository, record.issue, 100);
       return comments.some(
-        (entry) => String(entry.body ?? '').trim() === expected && String(entry.user?.login || '').toLowerCase() === agent,
+        (entry) =>
+          String(entry.body ?? '').trim() === expected && String(entry.user?.login || '').toLowerCase() === agent,
       );
     } catch {
       return false;

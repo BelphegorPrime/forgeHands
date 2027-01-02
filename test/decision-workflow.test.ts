@@ -43,7 +43,14 @@ const env = (extra = {}) => ({
   ...extra,
 });
 
-const ok = (value) => ({ ok: true, status: 200, json: async () => value });
+// The body and headers are there too: a capped read (the timeline of a label history) reads the stream, not json().
+const ok = (value) => ({
+  ok: true,
+  status: 200,
+  headers: new Headers(),
+  body: new Blob([JSON.stringify(value ?? null)]).stream(),
+  json: async () => value,
+});
 const event = (label, number = 26) => ({
   type: 'issues.labeled',
   label,
@@ -57,6 +64,26 @@ const event = (label, number = 26) => ({
   },
   sender: { login: 'marcel' },
 });
+
+// Puts the blocked label of the issue on or takes it off, as the forge records it: a label that is already on gives no new event.
+function setBlocked(state, on, login) {
+  const has = state.labels.some((label) => label.name === 'ai:blocked');
+  if (has === on) return;
+  if (on) state.labels.push({ id: IDS['ai:blocked'], name: 'ai:blocked' });
+  else state.labels = state.labels.filter((label) => label.name !== 'ai:blocked');
+  labelEvent(state, 'ai:blocked', on, login);
+}
+
+function labelEvent(state, name, on, login) {
+  state.timeline.push({
+    id: 100 + state.timeline.length,
+    type: 'label',
+    body: on ? '1' : '',
+    label: { name },
+    user: { login },
+    created_at: new Date(clock).toISOString(),
+  });
+}
 
 // The Forgejo calls of the tests, answered from the state of the test. Writes to the comments are kept, so that a listing sees them.
 function fakeForge(state) {
@@ -78,6 +105,10 @@ function fakeForge(state) {
     if (get && p === API + '/labels') return ok(Object.entries(IDS).map(([name, id]) => ({ id, name })));
     if (get && p === API + '/pulls') return ok([]);
     if (get && p === API + '/issues/26/comments') return ok(state.comments);
+    if (get && p === API + '/issues/26/timeline')
+      return state.failTimeline
+        ? { ok: false, status: 500 }
+        : ok(u.searchParams.get('page') === '1' ? state.timeline : []);
     if (request.method === 'POST' && p === API + '/issues/26/comments') {
       if (state.failComments) return { ok: false, status: 500 };
       state.comments.push({
@@ -90,8 +121,11 @@ function fakeForge(state) {
     }
     if (request.method === 'POST' && p === API + '/issues/26/labels') {
       for (const id of body.labels)
-        if (!state.labels.some((label) => label.id === id))
-          state.labels.push({ id, name: Object.keys(IDS).find((name) => IDS[name] === id) });
+        if (!state.labels.some((label) => label.id === id)) {
+          const name = Object.keys(IDS).find((key) => IDS[key] === id);
+          state.labels.push({ id, name });
+          labelEvent(state, name, true, 'openhands');
+        }
       return ok([]);
     }
     if (request.method === 'DELETE' && p.startsWith(API + '/issues/26/labels/')) {
@@ -125,6 +159,8 @@ async function setup({ extra = {}, labels = ['ai:ready'] } = {}) {
   await jobs.load();
   const state = {
     comments: [],
+    timeline: [],
+    failTimeline: false,
     labels: labels.map((name) => ({ id: IDS[name], name })),
     head: HEAD,
     failComments: false,
@@ -882,7 +918,7 @@ test('a competing answer based on the version a deferral superseded is a conflic
 // A /decision retry from HUMAN_LOGIN, queued: the blocked label of the hand-back is on the issue, as a real hand-over leaves it.
 async function queuedRetry() {
   const t = await handedBack();
-  t.state.labels.push({ id: IDS['ai:blocked'], name: 'ai:blocked' });
+  assert.ok(t.state.labels.some((label) => label.name === 'ai:blocked'));
   const command = '/decision ' + t.decision.id + ' 1 retry try again';
   assert.equal(await t.dispatcher.onComment(t.human(9100, command)), 'decision_accepted');
   assert.equal(t.job.status, 'queued');
@@ -916,13 +952,65 @@ test('a queued retry whose branch head moved after the queue write is not starte
   assert.equal(t.starts().length, 1, 'the moved head starts nothing');
 });
 
-test('a queued retry whose block is not the one its own hand-back comment names is not started', async () => {
-  const t = await queuedRetry();
-  // The hand-back comment is gone: the blocked label is no longer the originating hand-back's block, so it refuses.
-  t.state.comments = t.state.comments.filter((entry) => !entry.body.includes(t.decision.id));
+// The hand-back comment that names the decision stays on the issue in all of these: it does not make a later block this hand-back's.
+const laterBlocks = {
+  'was taken off and put on again by a human': (t) => {
+    setBlocked(t.state, false, 'marcel');
+    setBlocked(t.state, true, 'marcel');
+  },
+  'was taken off and put on again by ForgeHands': (t) => {
+    setBlocked(t.state, false, 'marcel');
+    setBlocked(t.state, true, 'openhands');
+  },
+  'stands for a later hand-over that found the label on': (t) => {
+    clock += 1000;
+    t.dispatcher.noteTicket(repo + '#26', { blocked_at: clock });
+  },
+  'has no recorded origin': (t) => {
+    t.job.handback_block = undefined;
+  },
+  'has an unreadable label history': (t) => {
+    t.state.failTimeline = true;
+  },
+};
+for (const [what, change] of Object.entries(laterBlocks))
+  test('a queued retry whose block ' + what + ' is not started until the label is off', async () => {
+    const t = await queuedRetry();
+    change(t);
+    assert.ok(t.state.comments.some((entry) => entry.body.includes(t.decision.id)));
+    await t.dispatcher.tick();
+    assert.equal(t.job.status, 'queued');
+    assert.equal(t.starts().length, 1, 'a block of another origin refuses the start');
+    setBlocked(t.state, false, 'marcel');
+    await t.dispatcher.tick();
+    assert.equal(t.job.status, 'running');
+    assert.equal(t.starts().length, 2);
+  });
+
+test('a blocked label that was on before the hand-back is not taken for its block', async () => {
+  const t = await setup();
+  setBlocked(t.state, true, 'marcel');
+  await t.end(LEVELUP);
+  const decision = t.jobs.listDecisions()[0];
+  assert.equal(t.job.handback_block, undefined);
+  assert.equal(
+    await t.dispatcher.onComment(t.human(9101, '/decision ' + decision.id + ' 1 retry go')),
+    'decision_accepted',
+  );
   await t.dispatcher.tick();
   assert.equal(t.job.status, 'queued');
-  assert.equal(t.starts().length, 1, 'an unrelated block refuses the start');
+  assert.equal(t.starts().length, 1);
+});
+
+test('the recorded block of a hand-back survives a restart', async () => {
+  const t = await queuedRetry();
+  await t.jobs.persist(clock);
+  const again = new JobStore(t.jobs.file);
+  await again.load();
+  assert.deepEqual(again.list()[0].handback_block, t.job.handback_block);
+  await createDispatcher(t.config, again, t.send, quiet, () => clock).tick();
+  assert.equal(again.list()[0].status, 'running');
+  assert.equal(t.starts().length, 2);
 });
 
 test('a refused queued retry does not stop another queued job from starting in the same pass', async () => {

@@ -86,7 +86,7 @@ export interface HandbackDeps {
   /** The secret values a quote must not contain. */
   secrets: () => string[];
   /** The decision inbox: a final hand-back is also recorded as a typed decision (see ./decision-workflow.ts). */
-  decisions?: Pick<DecisionWorkflow, 'openHandback' | 'answerHint'>;
+  decisions?: Pick<DecisionWorkflow, 'openHandback' | 'answerHint' | 'blockWatermark' | 'originatingBlock'>;
 }
 
 // Acts on a hand-back: one step per job, in the order retry, escalate, planner or human. Each step is taken once; the job's own flags say which
@@ -195,6 +195,9 @@ export class HandbackRouter {
     // With DECISION_INBOX=1 the hand-back is also a typed decision; the human's comment says how to answer it. Without one the hand-over is as before.
     const decision = await this.decisions?.openHandback(job, kind).catch(() => null);
     await this.auditHandover(job);
+    // The block of an earlier hand-back is not this one's. Without a recorded block, a retry waits until the blocked label is off.
+    job.handback_block = undefined;
+    const watermark = decision ? await this.decisions!.blockWatermark(job) : null;
     await this.handOver(
       event,
       'ForgeHands: ' +
@@ -211,6 +214,7 @@ export class HandbackRouter {
         label: () => this.swapTrigger(job, this.config.blockedLabel, '#b60205'),
       },
     );
+    if (watermark !== null) job.handback_block = await this.decisions!.originatingBlock(job, watermark);
     this.finish(job);
   }
 
