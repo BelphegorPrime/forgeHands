@@ -92,3 +92,40 @@ test('a pinned check refuses to run after its revision changed, so the caller se
   await assert.rejects(after.run(pinned, null), /changed since it was pinned/);
   assert.deepEqual(await before.run(pinned, 'same'), { echoed: 'same' });
 });
+
+test('a selection made before a restart still runs on an unchanged check, and is refused once the check moves to another version', async () => {
+  const before = new CheckRegistry({ checks: [check()] });
+  const pinned = before.select({ id: 'fixture-check', version: 1 }, 'operator');
+  // A restart builds a new registry from the same built-in checks; the pin must still match.
+  const afterRestart = new CheckRegistry({ checks: [check()] });
+  assert.equal(afterRestart.select({ id: 'fixture-check', version: 1 }, 'operator').revision, pinned.revision);
+  assert.deepEqual(await afterRestart.run(pinned, 'again'), { echoed: 'again' });
+  const upgraded = new CheckRegistry({ checks: [check({ version: 2 })] });
+  assert.throws(
+    () => upgraded.select({ id: 'fixture-check', version: 1 }, 'operator'),
+    /version 1 is not registered \(registered: 2\)/,
+  );
+  await assert.rejects(upgraded.run(pinned, null), /changed since it was pinned/);
+});
+
+test('a built-in check that reads the forge runs through a fake forge only when the operator granted forge-read', async () => {
+  const reads: number[] = [];
+  const fakeForge = {
+    readIssueTitle: async (number: number) => {
+      reads.push(number);
+      return { title: 'fixture issue' };
+    },
+  };
+  const reader = check({
+    id: 'issue-title',
+    capabilities: ['forge-read'],
+    run: (input) => fakeForge.readIssueTitle(Number(input)),
+  });
+  const granted = new CheckRegistry({ checks: [reader], grantedCapabilities: ['forge-read'] });
+  const pinned = granted.select({ id: 'issue-title', version: 1 }, 'operator');
+  assert.deepEqual(await granted.run(pinned, 7), { title: 'fixture issue' });
+  assert.deepEqual(reads, [7]);
+  const denied = new CheckRegistry({ checks: [reader] });
+  assert.throws(() => denied.select({ id: 'issue-title', version: 1 }, 'operator'), /did not grant/);
+  assert.deepEqual(reads, [7], 'a refused selection never reaches the forge');
+});
