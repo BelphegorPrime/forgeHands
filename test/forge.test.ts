@@ -351,6 +351,128 @@ test('Forgejo listTags rejects when a later page fails instead of returning the 
   assert.equal(sent.length, 2);
 });
 
+// A wire of real Response objects: the transport parses them exactly as it parses the forge's.
+const commitId = (n) => n.toString(16).padStart(40, '0');
+const commitRows = (entries) => entries.map(([n, message]) => ({ id: commitId(n), commit: { message } }));
+const commitsWire = (pages, sent) => async (url) => {
+  const { pathname, searchParams } = new URL(url);
+  sent.push(pathname + '?' + searchParams);
+  const page = pages[Number(searchParams.get('page'))];
+  if (page === undefined) return new Response('[]', { status: 200, headers: { 'x-total-count': '2' } });
+  const headers = {};
+  if (page.total !== undefined) headers['x-total-count'] = page.total;
+  if (page.next) headers.link = '<https://forge.example/elsewhere?page=9>; rel="next"';
+  return new Response(JSON.stringify(page.rows), { status: 200, headers });
+};
+const commitsForge = (pages, sent, kind = 'forgejo') => {
+  const config = loadConfig(env());
+  return createForge({ forge: kind }, createTransport(config, commitsWire(pages, sent)));
+};
+
+test('Forgejo pullCommitSubjects reads every page and keeps the subject of the second commit', async () => {
+  const sent = [];
+  const forge = commitsForge(
+    {
+      1: { rows: commitRows([[1, 'feat: first subject\n\nthe body says more']]), total: '2', next: true },
+      2: { rows: commitRows([[2, 'test: second subject\r\nwith a CRLF ending']]), total: '2' },
+    },
+    sent,
+  );
+  assert.deepEqual(await forge.pullCommitSubjects(repo, 7), ['feat: first subject', 'test: second subject']);
+  assert.deepEqual(sent, ['/api/v1/repos/owner/hello/pulls/7/commits?page=1&limit=50', '/api/v1/repos/owner/hello/pulls/7/commits?page=2&limit=50']);
+});
+
+test('Gitea inherits pullCommitSubjects from Forgejo', async () => {
+  const sent = [];
+  const forge = commitsForge({ 1: { rows: commitRows([[1, 'fix: one subject']]), total: '1' } }, sent, 'gitea');
+  assert.deepEqual(await forge.pullCommitSubjects(repo, 3), ['fix: one subject']);
+  assert.equal(sent.length, 1);
+});
+
+test('Forgejo pullCommitSubjects of a pull request without commits is an empty list, not a failure', async () => {
+  const sent = [];
+  const forge = commitsForge({ 1: { rows: [], total: '0' } }, sent);
+  assert.deepEqual(await forge.pullCommitSubjects(repo, 7), []);
+  assert.equal(sent.length, 1);
+});
+
+test('Forgejo pullCommitSubjects reads on through short pages until an empty terminal page when there is no total', async () => {
+  const sent = [];
+  const forge = commitsForge(
+    {
+      1: { rows: commitRows([[1, 'a: one']]), next: true },
+      2: { rows: commitRows([[2, 'b: two']]), next: true },
+      3: { rows: [] },
+    },
+    sent,
+  );
+  assert.deepEqual(await forge.pullCommitSubjects(repo, 7), ['a: one', 'b: two']);
+  assert.equal(sent.length, 3);
+});
+
+test('Forgejo pullCommitSubjects rejects a duplicate commit id', async () => {
+  const sent = [];
+  const forge = commitsForge(
+    {
+      1: { rows: commitRows([[1, 'a: one']]), total: '2', next: true },
+      2: { rows: commitRows([[1, 'a: again']]), total: '2' },
+    },
+    sent,
+  );
+  await assert.rejects(forge.pullCommitSubjects(repo, 7), /a commit id repeats/);
+});
+
+test('Forgejo pullCommitSubjects rejects a malformed commit id and a missing message', async () => {
+  const sent = [];
+  const badId = commitsForge({ 1: { rows: [{ id: 'short', commit: { message: 'a: one' } }], total: '1' } }, sent);
+  await assert.rejects(badId.pullCommitSubjects(repo, 7), /malformed id/);
+  const sent2 = [];
+  const noMessage = commitsForge({ 1: { rows: [{ id: commitId(1), commit: {} }], total: '1' } }, sent2);
+  await assert.rejects(noMessage.pullCommitSubjects(repo, 7), /no message/);
+});
+
+test('Forgejo pullCommitSubjects rejects a changed or contradictory total', async () => {
+  const sent = [];
+  const changed = commitsForge(
+    {
+      1: { rows: commitRows([[1, 'a: one']]), total: '2', next: true },
+      2: { rows: commitRows([[2, 'b: two']]), total: '3' },
+    },
+    sent,
+  );
+  await assert.rejects(changed.pullCommitSubjects(repo, 7), /total count changed mid-read/);
+  const sent2 = [];
+  const malformed = commitsForge({ 1: { rows: [], total: 'many' } }, sent2);
+  await assert.rejects(malformed.pullCommitSubjects(repo, 7), /malformed total count/);
+});
+
+test('Forgejo pullCommitSubjects rejects a next marker at the total and an empty page that promises more', async () => {
+  const sent = [];
+  const atTotal = commitsForge({ 1: { rows: commitRows([[1, 'a: one']]), total: '1', next: true } }, sent);
+  await assert.rejects(atTotal.pullCommitSubjects(repo, 7), /next-page link contradicts the total count/);
+  const sent2 = [];
+  const promising = commitsForge({ 1: { rows: [], next: true } }, sent2);
+  await assert.rejects(promising.pullCommitSubjects(repo, 7), /an empty page still promises more/);
+});
+
+test('Forgejo pullCommitSubjects throws on a failed response instead of returning the earlier pages', async () => {
+  const sent = [];
+  const forge = createForge(
+    loadConfig(env()),
+    createTransport(loadConfig(env()), async (url) => {
+      sent.push(url);
+      if (new URL(url).searchParams.get('page') === '2')
+        return new Response('nope', { status: 500 });
+      return new Response(JSON.stringify(commitRows([[1, 'a: one']])), {
+        status: 200,
+        headers: { 'x-total-count': '2', link: '<https://forge.example/x?page=2>; rel="next"' },
+      });
+    }),
+  );
+  await assert.rejects(forge.pullCommitSubjects(repo, 7), /HTTP 500/);
+  assert.equal(sent.length, 2);
+});
+
 test('Forgejo updateIssueBody PATCHes the issue endpoint with only the body and propagates a failure', async () => {
   const calls = [];
   const forge = createForge({ forge: 'forgejo' }, async (repository, method, path, body) => {
