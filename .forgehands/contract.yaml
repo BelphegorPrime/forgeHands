@@ -1,0 +1,9 @@
+# The engineering contract of this repository: README, "Repository engineering contract".
+# It only names documents for the drift report (DOCUMENTATION_DRIFT_REPORT). It requires no check and no review role.
+version: 1
+documentation:
+  # Every setting is described in a README table and in .env.example (AGENTS.md, "Code style").
+  - path: README.md
+    covers: [src/runtime/config, src/runtime/config-schema.ts]
+  - path: .env.example
+    covers: [src/runtime/config, src/runtime/config-schema.ts]
