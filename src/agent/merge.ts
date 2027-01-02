@@ -14,6 +14,7 @@ import { botKey, prKey, ticketKey } from '../utils/keys.ts';
 import { auditPolicyDigest } from './audit-context.ts';
 import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
+import { contractGate, touchesContract } from './contract-gate.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
 import { mergeDecisionAudit } from './merge-audit.ts';
@@ -446,6 +447,12 @@ export class Merger {
               : 'reviewer and the worker is the same') +
             ', merged anyway.';
       }
+      // REPO_CONTRACT_GATE: what the contract on the base branch adds comes after every operator guard, so it can only refuse, never release.
+      const contractBase = current?.base?.sha ?? '';
+      if (this.config.repoContractGate) {
+        const refused = await this.contractRefusal(repository, number, sha, contractBase, changed, policy, current);
+        if (refused) return refused;
+      }
       if (twoKeys && !revert) {
         if (this.config.twoKeysDailyLimit && this.twoKeysToday(repository) >= this.config.twoKeysDailyLimit) {
           const limit = 'daily limit of ' + this.config.twoKeysDailyLimit + ' merges through two keys reached';
@@ -473,6 +480,12 @@ export class Merger {
       // another base, so nothing merges into the new one; an unreadable pull request does not merge either.
       const fresh = await this.forge.getPull(repository, number);
       if (!fresh || (fresh.base?.ref || null) !== base) return metrics.refused('base_changed');
+      // The base branch moved since the contract was read, and the new commit may carry a stricter one: it is judged again.
+      if (this.config.repoContractGate && (fresh.base?.sha ?? '') !== contractBase) {
+        const moved = fresh.base?.sha ?? '';
+        const refused = await this.contractRefusal(repository, number, sha, moved, changed, policy, fresh);
+        if (refused) return refused;
+      }
       // The risk assessment is of one head and one merge base. If either moved since it was read, the merge waits for a new assessment.
       if (policy.risk?.mode === 'enforced' && seen.risk) {
         if (fresh?.head?.sha !== seen.risk.head || (fresh.merge_base || null) !== seen.risk.mergeBase)
@@ -843,6 +856,59 @@ export class Merger {
         sha.slice(0, 8) +
         '.',
     );
+  }
+
+  // The refusal of the repository contract for this head, or null when it asks for nothing more. A hand-over is written once per head and set of
+  // reasons; the base commit is not part of that key, because every other merge moves it.
+  private async contractRefusal(
+    repository: string,
+    number: number,
+    sha: string,
+    baseSha: string,
+    changed: string[],
+    policy: { risk?: RiskPolicy },
+    pr: Json,
+  ): Promise<string | null> {
+    const gate = await contractGate({
+      forge: this.forge,
+      repository,
+      head: sha,
+      baseSha,
+      contractTouched: touchesContract(changed, MAX_FILES),
+      publishers: policy.risk?.trustedCheckPublishers ?? [],
+      // Without SECURITY_REVIEWERS anyone could have written the comment, the worker included, so it proves nothing here.
+      securityVerdict: async () =>
+        this.config.securityReviewers?.size
+          ? await this.securityReview(repository, number, sha).catch(() => null)
+          : null,
+      securityPending: () => this.securityPending(repository, number, sha),
+    });
+    switch (gate.action) {
+      case 'pass':
+        return null;
+      case 'wait':
+        return gate.outcome === 'awaiting_security_review' ? gate.outcome : metrics.refused(gate.outcome);
+      case 'human':
+        break;
+    }
+    const key = prKey(repository, number) + '|contract|' + sha + '|' + JSON.stringify(gate.reasons);
+    if (!this.riskRemarked.has(key)) {
+      this.riskRemarked.add(key);
+      await this.remark(
+        repository,
+        number,
+        'approved and green, but not merged automatically: the engineering contract of this repository hands commit ' +
+          sha.slice(0, 8) +
+          ' to a human.\n\n' +
+          gate.reasons.map((reason) => '- ' + reason).join('\n'),
+        true,
+      );
+      tellHuman(this, 'handover', pullTarget(repository, number, pr?.html_url), {
+        title: pr?.title,
+        reason: 'the repository contract requires a human',
+      });
+    }
+    return metrics.refused('contract_human');
   }
 
   // The additive risk gates of an enforced policy: they only ever add a requirement to a decision that would otherwise merge.

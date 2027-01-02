@@ -8,6 +8,8 @@ import { prAuditCorrelation, ticketAuditCorrelation } from './audit-context.ts';
 const REFUSALS = new Set([
   'blocked',
   'ci_not_green',
+  'contract_checks_missing',
+  'contract_human',
   'daily_limit',
   'held',
   'held_label',
