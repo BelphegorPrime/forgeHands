@@ -5,7 +5,7 @@ import { notifyChannels } from './notify/config.ts';
 import { requireHotfixStageWorkflows } from './release/hotfix/stage-workflows.ts';
 import { registerDispatcher } from './runtime/dispatcher.ts';
 import { createForgeHandsServices } from './runtime/services.ts';
-import { agentsMdCheckService, tracingService } from './runtime/tokens.ts';
+import { agentsMdCheckService, auditAnchorService, tracingService } from './runtime/tokens.ts';
 import { createApp } from './server/app.ts';
 import { createTracing } from './trace.ts';
 
@@ -75,6 +75,7 @@ if (jobs) {
   dispatcher = registerDispatcher(scope);
   dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
   scope.resolve(agentsMdCheckService).start();
+  scope.resolve(auditAnchorService).start();
 }
 const server = createApp(config, store, send, logger, dispatcher);
 

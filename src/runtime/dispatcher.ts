@@ -1,4 +1,6 @@
 import { AgentsMdCheck } from '../agent/agents-md-check.ts';
+import { AuditAnchor } from '../agent/audit-anchor.ts';
+import { createForgeWithAccess } from '../forge/index.ts';
 import { BranchRefresher } from '../agent/branch-refresh.ts';
 import {
   branchRefresherPort,
@@ -39,6 +41,7 @@ import { type CheckRegistry, createCheckRegistry } from './extensions.ts';
 import { createStateFiles } from './files.ts';
 import {
   agentsMdCheckService,
+  auditAnchorService,
   branchRefresherService,
   checkRegistryService,
   clockService,
@@ -107,6 +110,14 @@ export function registerDispatcher(scope: Scope, grantBrokers: RepositoryGrantBr
     return (event, pins) => drift.report(event, pins);
   });
   scope.provide(agentsMdCheckService, () => new AgentsMdCheck(read()));
+  scope.provide(auditAnchorService, () => {
+    const { config, send } = read();
+    const access = config.auditAnchor && config.forgeAccess;
+    return new AuditAnchor(
+      read(),
+      access ? createForgeWithAccess(config, { url: access.url, token: config.auditAnchor!.token }, send) : null,
+    );
+  });
   scope.singleton(Dispatcher);
   built = scope.resolve(Dispatcher);
   return built;

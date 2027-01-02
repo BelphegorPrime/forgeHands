@@ -1,5 +1,5 @@
 // The server secrets of the process: values ForgeHands reads for its own use (the forge webhook, OpenHands, the status and control
-// bearers, the Epic and priority credentials, the release key and the notification credentials). An agent that received one could use it
+// bearers, the Epic, priority and audit anchor credentials, the release key and the notification credentials). An agent that received one could use it
 // against ForgeHands itself, so AGENT_SECRETS may not name them. FORGE_TOKEN is absent on purpose: it is the worker's own forge credential,
 // which AGENT_SECRETS hands over by design (see the README).
 export const SERVER_SECRET_NAMES = [
@@ -11,6 +11,7 @@ export const SERVER_SECRET_NAMES = [
   'OPENHANDS_WEBHOOK_SECRET',
   'PRIORITY_CONTROL_FORGE_TOKEN',
   'EPIC_REVIEWER_METADATA_TOKEN',
+  'AUDIT_ANCHOR_TOKEN',
   'GITLAB_RELEASE_PREPARATION_KEY',
   'SMTP_PASSWORD',
   'SMTP_USER',

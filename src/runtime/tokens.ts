@@ -2,6 +2,7 @@
 // it is injected with without importing the container. The types are checked where a token is registered and resolved.
 
 import type { AgentsMdCheck } from '../agent/agents-md-check.ts';
+import type { AuditAnchor } from '../agent/audit-anchor.ts';
 import type { BranchRefresher } from '../agent/branch-refresh.ts';
 import type { DeliveryCheck, DeliveryCheckHost } from '../agent/delivery.ts';
 import type { IdleReporter } from '../agent/idle.ts';
@@ -69,3 +70,4 @@ export const documentationDriftService = token<(event: ForgeEvent, pins?: Pinned
 );
 // Started by the entry point next to the dispatcher, whose forge and ledger it uses.
 export const agentsMdCheckService = token<AgentsMdCheck>('forgehands.agents-md-check');
+export const auditAnchorService = token<AuditAnchor>('forgehands.audit-anchor');

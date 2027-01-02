@@ -130,6 +130,8 @@ export const configSections = {
     archiveAfterDays: ['ARCHIVE_AFTER_DAYS', 'number'],
     deleteAfterDays: ['DELETE_AFTER_DAYS', 'number'],
     deleteFailedAfterDays: ['DELETE_FAILED_AFTER_DAYS', 'number'],
+    auditAnchorRepository: ['AUDIT_ANCHOR_REPO', 'text'],
+    auditAnchorBranch: ['AUDIT_ANCHOR_BRANCH', 'text'],
   },
   workspace: {
     directory: ['WORKSPACE_DIR', 'text'],
