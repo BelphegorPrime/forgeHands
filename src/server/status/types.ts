@@ -183,6 +183,8 @@ export interface Status {
     pr: number | null;
     pr_url: string | null;
     rounds: number;
+    /** Only when the factory profile of the repository allows fewer rounds than `limits.max_rounds`. */
+    max_rounds?: number;
     state: string;
     state_links: Record<string, string>;
     blocked_by_stuck: number[];

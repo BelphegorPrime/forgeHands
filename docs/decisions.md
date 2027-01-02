@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## A factory profile may only tighten the review rules (2027-01-02, #1618)
+
+A factory profile may lower the number of follow-up rounds and require an OK of the security review for every merge. It cannot loosen a review rule or release a guard.
+
 ## A factory profile lists its allowed tiers (2027-01-02, #1618)
 
 A factory profile carries `allowed_tiers`, a list of the tiers its repositories may use, instead of one `tier`. A repository may narrow the list, never extend it. Tiers have no order, so there is no "cheaper" or "stronger" check. A route of another tier is held, not moved to an allowed one.

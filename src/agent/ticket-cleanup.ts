@@ -6,6 +6,7 @@ import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { botKey, issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
+import { roundsWithin } from './factory-routes.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import { hasLegacyReleaseReservation } from './release-admission.ts';
 import type { Workspace } from './workspace.ts';
@@ -208,7 +209,7 @@ export class TicketCleanup {
       return (
         heldRelease ||
         list.some((job) => job.status === 'failed' || job.status === 'waiting') ||
-        rounds >= this.host.config.maxRounds ||
+        rounds >= roundsWithin(this.host.config, repositoryOfKey(ticket), this.host.config.maxRounds) ||
         conflictRounds >= this.host.config.conflictRounds
       );
     });

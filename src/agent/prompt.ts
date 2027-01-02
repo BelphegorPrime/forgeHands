@@ -329,9 +329,13 @@ function buildPullRequestPrompt(
       where +
         ' Its CI is green (commit ' +
         ci.commit_sha.slice(0, 8) +
-        ') and it changes protected paths: ' +
-        (files || 'see the diff') +
-        '. A human merges it after you. Give a security review. You do not change code.',
+        ') and ' +
+        (event.security_required
+          ? 'its repository requires a security review of every pull request. ' +
+            (files ? 'It changes protected paths: ' + files + '. ' : '') +
+            'Without your OK it is not merged without a human.'
+          : 'it changes protected paths: ' + (files || 'see the diff') + '. A human merges it after you.') +
+        ' Give a security review. You do not change code.',
       clone,
       never,
       ...checkBlock,

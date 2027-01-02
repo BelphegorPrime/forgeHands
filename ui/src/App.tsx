@@ -1046,7 +1046,7 @@ function App() {
                               </div>
                             </TableCell>
                             <TableCell>
-                              {issue.rounds}/{status?.limits.max_rounds ?? '—'}
+                              {issue.rounds}/{issue.max_rounds ?? status?.limits.max_rounds ?? '—'}
                             </TableCell>
                             <TableCell className="nowrap">{shortDate(run?.started || null)}</TableCell>
                             <TableCell className="align-right">

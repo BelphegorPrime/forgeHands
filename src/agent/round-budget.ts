@@ -1,7 +1,7 @@
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Job, Route, RouteKind } from '../types.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
-import { routeWithin } from './factory-routes.ts';
+import { roundsWithin, routeWithin } from './factory-routes.ts';
 import { isUnstartedDependencyWait, ROUND_KINDS } from './run-states.ts';
 import type { Scheduler } from './scheduler.ts';
 
@@ -26,9 +26,11 @@ export class RoundBudget {
     this.host = host;
   }
 
-  // Follow-up rounds allowed on the work of this event: MAX_ROUNDS per issue, BOT_FIX_ROUNDS per bot pull request.
+  // Follow-up rounds allowed on the work of this event: MAX_ROUNDS per issue, BOT_FIX_ROUNDS per bot pull request, or the lower number of
+  // the repository's factory profile.
   roundLimit(event: ForgeEvent): number {
-    return event.bot ? this.host.config.botFixRounds : this.host.config.maxRounds;
+    const { config } = this.host;
+    return roundsWithin(config, event.repository.full_name, event.bot ? config.botFixRounds : config.maxRounds);
   }
 
   limitFor(event: ForgeEvent, kind: RouteKind | undefined): number {
@@ -100,7 +102,11 @@ export class RoundBudget {
     const before = all
       .slice(0, all.indexOf(job))
       .filter((other) => other.key.startsWith(base) && this.countsForBudget(other, own.kind === 'conflict')).length;
-    return before + 1 >= this.host.config.escalateFromRound ? target : undefined;
+    // With fewer rounds the last one is still the one that escalates. Conflict rounds have their own number, which a profile does not change.
+    const from = this.host.config.escalateFromRound;
+    const escalateFrom =
+      own.kind === 'conflict' ? from : roundsWithin(this.host.config, job.event.repository.full_name, from);
+    return before + 1 >= escalateFrom ? target : undefined;
   }
 
   // The tier a job runs in (or will run in): the one of the escalation target for an escalated round.

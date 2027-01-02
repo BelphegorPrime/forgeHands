@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { Route } from '../../types.ts';
 import { isRecord } from '../../utils/records.ts';
 import type {
   FactoryLimitKey,
@@ -19,6 +20,8 @@ export const FACTORY_LIMIT_KEYS: readonly FactoryLimitKey[] = [
   'max_iterations',
   'max_budget',
   'max_concurrent',
+  'max_rounds',
+  'security_review',
 ];
 
 const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -30,6 +33,8 @@ const PROFILE_KEYS = [
   'max_iterations',
   'max_budget',
   'max_concurrent',
+  'max_rounds',
+  'security_review',
   'overridable',
   'checks',
 ];
@@ -50,6 +55,10 @@ function limitValue(key: FactoryLimitKey, value: unknown, name: string): Factory
       throw new Error(name + ' must be a number above 0');
     return value;
   }
+  if (key === 'security_review') {
+    if (typeof value !== 'boolean') throw new Error(name + ' must be true or false');
+    return value;
+  }
   return positiveInt(value, null, name, key === 'max_iterations' ? 1000 : 100);
 }
 
@@ -65,6 +74,11 @@ function limitsOf(entry: Record<string, unknown>, name: string): FactoryLimits {
         ? null
         : (limitValue('max_budget', entry.max_budget, name + ' max_budget') as number),
     maxConcurrent: limitValue('max_concurrent', entry.max_concurrent, name + ' max_concurrent') as number | null,
+    maxRounds: limitValue('max_rounds', entry.max_rounds, name + ' max_rounds') as number | null,
+    securityReview:
+      entry.security_review === undefined
+        ? false
+        : (limitValue('security_review', entry.security_review, name + ' security_review') as boolean),
   };
 }
 
@@ -84,7 +98,14 @@ function revisionOf(profile: FactoryProfile, limits: FactoryLimits, checks: read
   const canonical = JSON.stringify([
     profile.id,
     profile.version,
-    [limits.allowedTiers, limits.maxIterations, limits.maxBudget, limits.maxConcurrent],
+    [
+      limits.allowedTiers,
+      limits.maxIterations,
+      limits.maxBudget,
+      limits.maxConcurrent,
+      limits.maxRounds,
+      limits.securityReview,
+    ],
     checks.map((check) => [check.id, check.version, check.revision]),
   ]);
   return createHash('sha256').update(canonical).digest('hex');
@@ -164,6 +185,15 @@ function resolveFactory(entry: unknown, profiles: ReadonlyMap<string, FactoryPro
       if (limit !== null && (override as number) > limit)
         throw new Error(name + ' may not raise max_iterations above the profile');
       limits.maxIterations = override as number;
+    } else if (key === 'max_rounds') {
+      const limit = profile.limits.maxRounds;
+      if (limit !== null && (override as number) > limit)
+        throw new Error(name + ' may not raise max_rounds above the profile');
+      limits.maxRounds = override as number;
+    } else if (key === 'security_review') {
+      if (profile.limits.securityReview && !override)
+        throw new Error(name + ' may not switch off the security_review of the profile');
+      limits.securityReview = override as boolean;
     } else {
       const limit = profile.limits.maxConcurrent;
       if (limit !== null && (override as number) > limit)
@@ -209,4 +239,29 @@ export function parseFactoryProfiles(raw: unknown, checks: CheckRegistry): Facto
 /** The factory of a repository, or undefined when the operator assigned it none (the legacy settings apply). */
 export function factoryOf(profiles: FactoryProfiles | undefined, repository: string): ResolvedFactory | undefined {
   return profiles?.factories.find((factory) => factory.repository === repository.toLowerCase());
+}
+
+/**
+ * A profile that requires the security review needs a reviewer that can give it, or every merge of its repositories would end at a human.
+ * Checked at the start, like the same needs of an enforced risk policy: the worker must not be able to write the verdict.
+ */
+export function assertFactoryReviews(
+  profiles: FactoryProfiles,
+  context: { routes: ReadonlyMap<string, Route>; securityReviewers: ReadonlySet<string> | null | undefined },
+): void {
+  for (const { repository, limits } of profiles.factories) {
+    if (!limits.securityReview) continue;
+    const needs = 'factory ' + repository + ' requires a security review and needs ';
+    if (!context.securityReviewers?.size) throw new Error(needs + 'SECURITY_REVIEWERS');
+    const routes = [...context.routes.values()].filter((route) => route.kind === 'sensitive_review');
+    if (!routes.length) throw new Error(needs + 'a sensitive_review route');
+    if (routes.some((route) => !route.forgejoTokenSecret))
+      throw new Error(
+        needs +
+          '"forgejo_token_secret" on every sensitive_review route, so that the worker cannot sign as the security reviewer',
+      );
+    // The first route is the one that is started (see SecurityReview.startSecurityReview).
+    if (limits.allowedTiers && !limits.allowedTiers.includes(routes[0].tier))
+      throw new Error(needs + 'the tier of its sensitive_review route in allowed_tiers');
+  }
 }

@@ -2,6 +2,7 @@
 import type { JobLedger } from '../store/jobs.ts';
 import type { Forge, PullRequest } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, MergeRule } from '../types.ts';
+import { requiresSecurityReview } from './factory-routes.ts';
 import type { Merger } from './merge.ts';
 import { evaluatePullRisk } from './risk-assessment.ts';
 import { riskEvidenceLine } from './risk-review-line.ts';
@@ -26,28 +27,36 @@ export class SecurityReview {
   }
 
   // A green commit of a pull request that changes a protected path (the deny list of the merge policy of its repository) also gets a
-  // security review, once per commit, when a route of kind sensitive_review exists. It is advisory: no label, no round, no merge.
+  // security review, once per commit, when a route of kind sensitive_review exists. It is advisory: no label, no round, no merge. A factory
+  // profile with `security_review` asks for one whatever the commit changes, and then the merge waits for it (see Merger.factoryRefusal).
   async startSecurityReview(event: ForgeEvent): Promise<void> {
     const route = [...this.host.config.routes].find(([, entry]) => entry.kind === 'sensitive_review')?.[0];
     if (!route || !event.pull_request || !event.ci || !this.host.config.forgeAccess) return;
     const policy = this.host.config.mergePolicy.get(event.repository.full_name.toLowerCase());
-    if (!policy) return;
-    await this.startLegacyReview(event, route, policy);
-    await this.startRiskReview(event, route, policy);
+    const required = requiresSecurityReview(this.host.config, event.repository.full_name);
+    if (!policy && !required) return;
+    await this.startLegacyReview(event, route, policy?.deny ?? [], required);
+    if (policy) await this.startRiskReview(event, route, policy);
   }
 
   // The protected-path review exactly as before: same key, same dedupe, same early returns.
-  private async startLegacyReview(event: ForgeEvent, route: string, policy: MergeRule): Promise<void> {
+  private async startLegacyReview(event: ForgeEvent, route: string, deny: RegExp[], required: boolean): Promise<void> {
     const key = this.host.issueKey(event) + ':' + route + ':' + event.ci!.commit_sha.slice(0, 8);
     if (this.host.jobs.list().some((job) => job.key === key)) return;
     try {
       const files = await this.host.merger.changedFiles(event.repository.full_name, event.pull_request!.number);
-      const hit = [...new Set(files.filter((name) => policy.deny.some((pattern) => pattern.test(name))))];
-      if (!hit.length) return;
+      const hit = [...new Set(files.filter((name) => deny.some((pattern) => pattern.test(name))))];
+      if (!hit.length && !required) return;
       this.host.jobs.add({
         key,
         label: route,
-        event: { ...event, type: 'ci.sensitive', label: route, protected_files: hit.slice(0, 20) },
+        event: {
+          ...event,
+          type: 'ci.sensitive',
+          label: route,
+          protected_files: hit.slice(0, 20),
+          ...(required ? { security_required: true } : {}),
+        },
         status: 'queued',
         created: this.host.now(),
       });

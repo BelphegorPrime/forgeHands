@@ -3,7 +3,8 @@ export type CheckSelection = { id: string; version: number };
 /** A selection fixed to the revision of the check it named, so a run keeps the behaviour it was started with. */
 export type PinnedCheck = CheckSelection & { revision: string };
 
-export type FactoryLimitKey = 'allowed_tiers' | 'max_iterations' | 'max_budget' | 'max_concurrent';
+export type FactoryLimitKey =
+  'allowed_tiers' | 'max_iterations' | 'max_budget' | 'max_concurrent' | 'max_rounds' | 'security_review';
 
 /** The limits of a profile. Null means the profile sets none, so the limit of the route applies alone. */
 export type FactoryLimits = {
@@ -12,6 +13,10 @@ export type FactoryLimits = {
   maxIterations: number | null;
   maxBudget: number | null;
   maxConcurrent: number | null;
+  /** Follow-up rounds per ticket or dependency update. */
+  maxRounds: number | null;
+  /** Every merge needs an OK of the security review, whatever paths it touches. */
+  securityReview: boolean;
 };
 
 export type FactoryProfile = {

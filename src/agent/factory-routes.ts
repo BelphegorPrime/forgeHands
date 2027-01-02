@@ -39,6 +39,16 @@ export function routeWithin<R extends Route | undefined>(config: FactoryConfig, 
   return factory && route ? (narrowed(factory, route, config.routes) as R) : route;
 }
 
+/** The follow-up rounds a ticket of the repository gets: the configured number, or fewer when its profile says so. */
+export function roundsWithin(config: FactoryConfig, repository: string, rounds: number): number {
+  return lower(rounds, factoryOf(config.factoryProfiles, repository)?.limits.maxRounds ?? null) as number;
+}
+
+/** Does the profile of the repository require an OK of the security review for every merge? */
+export function requiresSecurityReview(config: FactoryConfig, repository: string): boolean {
+  return factoryOf(config.factoryProfiles, repository)?.limits.securityReview === true;
+}
+
 /** What a run keeps of its factory: a later change of the config file, or a restart, does not change which settings it started with. */
 export function factoryPin(factory: ResolvedFactory): NonNullable<Job['factory']> {
   return {
@@ -58,6 +68,8 @@ export function explainFactories(profiles: FactoryProfiles | undefined, routes: 
     revision: factory.revision,
     allowed_tiers: factory.limits.allowedTiers,
     max_concurrent: factory.limits.maxConcurrent,
+    max_rounds: factory.limits.maxRounds,
+    security_review: factory.limits.securityReview,
     checks: factory.checks.map(({ id, version }) => ({ id, version })),
     routes: [...routes].map(([label, route]) => {
       const own = narrowed(factory, route, routes);

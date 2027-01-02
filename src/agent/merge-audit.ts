@@ -10,6 +10,7 @@ const REFUSALS = new Set([
   'ci_not_green',
   'contract_checks_missing',
   'contract_human',
+  'factory_security_review',
   'daily_limit',
   'held',
   'held_label',
