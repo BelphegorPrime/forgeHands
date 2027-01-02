@@ -4,6 +4,7 @@ export type Json = any;
 import type { HotfixWorkerBinding, ReleasePlanReview, RiskPolicy, ScenarioResult } from './types/contracts.ts';
 import type { ForgeKind } from './types/forge.ts';
 import type { FactoryProfiles, PinnedCheck } from './types/factory.ts';
+import type { WorkflowPlans } from './types/workflow.ts';
 
 /** A fetch request. `timeoutMs` bounds each attempt (see utils/resilient-fetch.ts) and replaces a hand-made AbortSignal.timeout. */
 export type FetchInit = RequestInit & { timeoutMs?: number };
@@ -263,6 +264,8 @@ export interface DirectConfig extends BaseConfig {
   legacyReleasePreparation?: LegacyReleasePreparationConfig;
   /** factory_profiles from the trusted config file (runtime/config/factory-profiles.ts). Absent unless the operator sets it. */
   factoryProfiles?: FactoryProfiles;
+  /** workflows from the trusted config file (runtime/config/workflows.ts). Validated and compiled at startup; nothing executes them yet. Absent unless the operator sets it. */
+  workflows?: WorkflowPlans;
   /** openHands.repositoryCredentials from the trusted config file (decoded by runtime/config/repository-credentials.ts). Absent unless the operator sets it. */
   repositoryCredentials?: RepositoryCredentials;
   /** Top-level repositoryInstances from the trusted config file, decoded at startup; absent when no mounted file supplies it. */

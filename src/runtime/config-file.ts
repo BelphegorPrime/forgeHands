@@ -15,6 +15,8 @@ export type ConfigFile = {
   repositoryInstances?: unknown;
   /** The factory_profiles section as written; parseFactoryProfiles checks it against the registered workflow checks. */
   factoryProfiles?: unknown;
+  /** The workflows section as written; parseWorkflows checks it against the LABEL_ROUTES and the checks of the start (runtime/config/workflows.ts). */
+  workflows?: unknown;
 };
 export type ConfigDocument = Record<string, unknown> & { version: number };
 export const CONFIG_VERSION = 1;
@@ -169,6 +171,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
   let repositoryCredentials: unknown;
   let repositoryInstances: unknown;
   let factoryProfiles: unknown;
+  let workflows: unknown;
   const settings: NodeJS.ProcessEnv = Object.create(null);
   for (const [section, group] of Object.entries(raw)) {
     if (section === 'version') continue;
@@ -186,6 +189,11 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
     // Factory profiles are operator policy with lists inside, so they are read as a whole and checked by their own parser.
     if (section === 'factory_profiles') {
       factoryProfiles = group;
+      continue;
+    }
+    // Workflow definitions are a list of stages, so they are read as a whole and checked by their own parser, never flattened.
+    if (section === 'workflows') {
+      workflows = group;
       continue;
     }
     if (!Object.hasOwn(schema, section) || !isRecord(group))
@@ -213,7 +221,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
       settings[envName] = encoded;
     }
   }
-  return { dataDirectory, settings, forges, repositoryCredentials, repositoryInstances, factoryProfiles };
+  return { dataDirectory, settings, forges, repositoryCredentials, repositoryInstances, factoryProfiles, workflows };
 }
 
 export function readConfigFile(files: FileService, path: string): ConfigFile {

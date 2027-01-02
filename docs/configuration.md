@@ -147,6 +147,51 @@ environment bindings referenced above) must have repository-limited
 permissions, verified by the operator at enrollment time. There is no new
 public environment setting for this policy.
 
+## Opt-in workflow definitions
+
+The same file may hold a `workflows` section: a versioned list of workflow
+definitions. ForgeHands checks it at start and compiles each workflow into a
+fixed plan with a revision, and it prints the plans with
+`node tools/explain-workflows.ts CONFIG_FILE` (from a source checkout, and the
+file is read only). Nothing runs a workflow yet, so the section changes no
+behaviour. A file without it behaves exactly as before. A full example with
+three workflows is in [docs/examples/workflows.yaml](examples/workflows.yaml).
+
+```yaml
+workflows:
+  version: 1
+  definitions:
+    - id: bugfix
+      version: 1
+      trigger:
+        label: ai:bugfix
+      repositories: [owner/project]
+      on_failure: human
+      stages:
+        - id: plan
+          route: ai:plan
+          timeout_minutes: 60
+          retries: 1
+        - id: fix
+          route: ai:ready
+          depends_on: [plan]
+          timeout_minutes: 120
+        - id: docs
+          check: { id: documentation-drift, version: 1 }
+          depends_on: [fix]
+          timeout_minutes: 5
+```
+
+A stage names either a `LABEL_ROUTES` entry of kind issue or pull request, or a
+built-in check. A trigger label must not be one that `LABEL_ROUTES` routes, and
+two workflows may not share a trigger. Repositories must be in `ALLOWED_REPOS`.
+The graph is bounded: at most 12 stages, 4 dependencies and 4 dependents per
+stage, 3 retries and 1440 minutes per stage. A workflow cannot set CI, merge,
+hold, reviewer, quota or allowed-sender policy, and credentials or template
+expressions are refused. Each refusal stops the start and names the definition
+and stage, never a value. Changing the section takes effect at the next start;
+a live edit is refused and the previous settings stay.
+
 ## Reloading settings while running
 
 In direct mode ForgeHands checks the file about twice a second. Changes to

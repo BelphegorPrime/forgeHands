@@ -777,6 +777,8 @@ A setting that is left out sets no limit. A profile only narrows: it never picks
 
 Release plans and the isolated release preparation do not use the routes this way, so profiles do not limit them.
 
+**Workflow definitions (opt-in, nothing runs yet).** The same file may hold a `workflows` section. It is validated and compiled at startup, and `node tools/explain-workflows.ts CONFIG_FILE` prints the plans and their revisions. No stage is executed, and a file without the section is unchanged. See [Opt-in workflow definitions](docs/configuration.md#opt-in-workflow-definitions) and the [ADR](docs/adr/workflow-schema.md).
+
 ## Behaviour in detail
 
 ### Labels and re-labelling

@@ -5,6 +5,7 @@ import type { Config, Logger } from '../../types.ts';
 import { parseAuditAnchor } from './audit-anchor.ts';
 import { parseDirectConfig } from './direct.ts';
 import type { FactoryProfiles } from '../../types/factory.ts';
+import type { CheckRegistry } from '../extensions.ts';
 import { assertFactoryReviews } from './factory-profiles.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
 import { parseHumanLogin } from './identity.ts';
@@ -16,6 +17,7 @@ import { parsePriorityLabels, priorityAgingHours, priorityInherit } from './rout
 import { parseScheduleTimezone } from './schedule.ts';
 import { parseRepositoryCredentials } from './repository-credentials.ts';
 import { assertAgentSecretsNameNoServerSecret, SERVER_SECRET_NAMES } from './server-secrets.ts';
+import { parseWorkflows } from './workflows.ts';
 
 /** Settings that only the trusted mounted file can supply. The environment never fills them, so a leftover variable has no effect. */
 export type TrustedFileSettings = {
@@ -25,6 +27,8 @@ export type TrustedFileSettings = {
   forgeInstances?: readonly ForgeInstance[];
   /** The factory profiles of the file, checked by parseFactoryProfiles. They narrow the routes of their repositories (agent/factory-routes.ts). */
   factoryProfiles?: FactoryProfiles;
+  /** The workflows section as written, with the registry its check stages select from. Checked against the routes of this start. */
+  workflows?: { raw: unknown; checks: CheckRegistry };
 };
 
 // Fixed secrets of the process: no repository role may use their names or their values.
@@ -275,7 +279,15 @@ export function loadConfig(
     epicReviewerMetadataToken,
   });
   if (trusted.factoryProfiles) assertFactoryReviews(trusted.factoryProfiles, parsed);
-  const direct = trusted.factoryProfiles ? { ...parsed, factoryProfiles: trusted.factoryProfiles } : parsed;
+  // A definition that names a missing route, or a route that is not a work route, stops the start here, so it can never reach a run.
+  const workflows = trusted.workflows
+    ? parseWorkflows(trusted.workflows.raw, { routes: parsed.routes, allowedRepos, checks: trusted.workflows.checks })
+    : undefined;
+  const direct = {
+    ...parsed,
+    ...(trusted.factoryProfiles ? { factoryProfiles: trusted.factoryProfiles } : {}),
+    ...(workflows ? { workflows } : {}),
+  };
   // Absent unless the trusted file sets it: the policy is restart-only and no environment variable can enable it.
   if (trusted.repositoryCredentials === undefined) return direct;
   const reserved = reservedBindings(env, secretEnv, trusted.forgeInstances ?? [], epicReviewers, direct.agentSecrets);

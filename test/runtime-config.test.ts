@@ -593,6 +593,37 @@ test('a live edit that adds factory_profiles is refused as restart-only and the 
   assert.equal(runtime.config.maxConcurrent, 4);
 });
 
+test('a live edit of the workflows section is refused as restart-only and the running plan stays', {
+  timeout: 10000,
+}, async (t) => {
+  const { dir, file, env } = await fixture(t);
+  const document = (maxConcurrent: number, timeout: number) => {
+    const base = parse(factoryProfilesDoc(maxConcurrent)) as Record<string, unknown>;
+    const stage = { id: 'fix', route: 'ai:ready', timeout_minutes: timeout };
+    const definition = {
+      id: 'bugfix',
+      version: 1,
+      trigger: { label: 'ai:bugfix' },
+      repositories: ['owner/test'],
+      on_failure: 'human',
+      stages: [stage],
+    };
+    return stringify({ ...base, workflows: { version: 1, definitions: [definition] } });
+  };
+  await writeFile(file, document(4, 60));
+  const runtime = createForgeHandsServices({ ...env });
+  const logs: string[] = [];
+  t.after(runtime.watchConfig((message) => logs.push(message)));
+  const temp = join(dir, 'config.next');
+  await writeFile(temp, document(2, 90));
+  await rename(temp, file);
+  for (let n = 0; n < 32 && !logs.some((line) => line.includes('restart-only')); n++) await sleep(80);
+  assert.ok(logs.some((line) => line.includes('restart-only')));
+  assert(!logs.some((line) => line.includes('live settings reloaded')));
+  assert.equal(runtime.config.maxConcurrent, 4);
+  assert.equal(runtime.config.workflows?.definitions[0].stages[0].timeoutMinutes, 60);
+});
+
 test('a live edit that makes factory_profiles invalid is refused and the previous settings stay', {
   timeout: 10000,
 }, async (t) => {

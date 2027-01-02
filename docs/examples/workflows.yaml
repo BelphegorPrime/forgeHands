@@ -1,0 +1,103 @@
+# Example trusted config file with three workflow definitions (bugfix, feature, migration). Copy the parts you need into your own file, and
+# replace the repositories and the profile UUIDs. Nothing runs these workflows yet: check them with
+#   node tools/explain-workflows.ts docs/examples/workflows.yaml
+# A missing route, an unknown check, a cycle or a repository outside ALLOWED_REPOS stops the start with the entry at fault.
+version: 1
+forge:
+  kind: forgejo
+  url: https://forge.example
+  allowedRepos:
+    - owner/project
+    - owner/library
+openHands:
+  apiUrl: http://openhands:3000
+  routes:
+    ai:plan:
+      profile: 22222222-2222-4222-8222-222222222222
+      tier: strong
+      max_iterations: 80
+      max_budget: 1.5
+    ai:ready:
+      profile: 33333333-3333-4333-8333-333333333333
+      tier: default
+      max_iterations: 100
+    ai:changes:
+      on: pull_request
+      profile: 33333333-3333-4333-8333-333333333333
+      tier: default
+workflows:
+  version: 1
+  definitions:
+    # A bug is planned, fixed and checked. The check only reports; it blocks nothing.
+    - id: bugfix
+      version: 1
+      trigger:
+        label: ai:bugfix
+      repositories: [owner/project]
+      on_failure: human
+      stages:
+        - id: plan
+          route: ai:plan
+          timeout_minutes: 60
+          retries: 1
+        - id: fix
+          route: ai:ready
+          depends_on: [plan]
+          timeout_minutes: 120
+          retries: 1
+        - id: docs
+          check:
+            id: documentation-drift
+            version: 1
+          depends_on: [fix]
+          timeout_minutes: 5
+    # A feature is planned, built and reviewed on its pull request.
+    - id: feature
+      version: 1
+      trigger:
+        label: ai:feature
+      repositories: [owner/project, owner/library]
+      on_failure: human
+      stages:
+        - id: plan
+          route: ai:plan
+          timeout_minutes: 90
+          retries: 1
+        - id: build
+          route: ai:ready
+          depends_on: [plan]
+          timeout_minutes: 240
+          retries: 2
+        - id: review
+          route: ai:changes
+          depends_on: [build]
+          timeout_minutes: 120
+          retries: 1
+    # A migration runs its two independent parts in parallel, then joins them for the documentation check.
+    - id: migration
+      version: 1
+      trigger:
+        label: ai:migration
+      repositories: [owner/library]
+      on_failure: human
+      stages:
+        - id: prepare
+          route: ai:plan
+          timeout_minutes: 60
+          retries: 0
+        - id: code
+          route: ai:ready
+          depends_on: [prepare]
+          timeout_minutes: 180
+          retries: 1
+        - id: data
+          route: ai:ready
+          depends_on: [prepare]
+          timeout_minutes: 180
+          retries: 1
+        - id: verify
+          check:
+            id: documentation-drift
+            version: 1
+          depends_on: [code, data]
+          timeout_minutes: 5
