@@ -1,6 +1,6 @@
 # ADR: Logical factories as budget groups inside one instance
 
-- **Status:** Proposed
+- **Status:** Accepted, 2027-01-02 (the entry in [docs/decisions.md](../decisions.md)).
 - **Decision scope:** Opt-in. Changes runtime behaviour only for an install that sets `factory_profiles.logical_factories`; otherwise nothing changes.
 
 ## Context
@@ -23,4 +23,3 @@ A logical factory is an operator-owned id with a list of repositories and two op
 - The ledger format does not change: `logical_factory` is an optional job field, and jobs without it count as the default factory.
 - A repository moved between factories keeps its running jobs in the old budget until they end. The operator can see them in `/status.json` under `limits.logical_factories`.
 - This is not tenant isolation. Users and their rights are unchanged.
-- The operator decides whether to accept this design; until then it is not recorded in `docs/decisions.md`.

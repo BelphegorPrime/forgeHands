@@ -47,6 +47,6 @@ The matching entry in [docs/decisions.md](../decisions.md) has the date, the tic
 - [Dependency injection container (tsyringe)](dependency-injection-container.md): Superseded by the autowiring container, 2026-12-16.
 - [Cron schedules for periodic jobs](cron-job-schedules.md): Proposed.
 - [Optional durable scheduler and PostgreSQL ledger](optional-durable-scheduler.md): Proposed.
-- [Logical factories as budget groups inside one instance](logical-factories.md): Proposed.
+- [Logical factories as budget groups inside one instance](logical-factories.md): Accepted, 2027-01-02.
 - [Provider block release and the residual risk of the label removal](provider-block-release-residual-risk.md): Accepted, 2026-12-15.
 - [GitHub as a full forge kind](github-forge.md): Accepted, 2026-12-18.

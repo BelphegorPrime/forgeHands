@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## Logical factories are budget groups, not tenants (2027-01-02, #1619)
+
+An opt-in list groups repositories into factories with their own limits for parallel runs and starts per hour, within the global limits. A run counts against the factory it started in. Job keys stay as they are, and users and their rights are not separated. See [the ADR](adr/logical-factories.md).
+
 ## The audit chain is anchored in a Forgejo repository, without a signature (2027-01-02, #1621)
 
 ForgeHands writes the newest audit link once an hour to a separate repository, with an account of its own that the agents cannot use. Checkpoints are not signed: the key would sit next to the ledger it protects. See [the ADR](adr/audit-anchor.md).
