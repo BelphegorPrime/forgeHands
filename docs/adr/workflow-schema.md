@@ -1,6 +1,6 @@
 # ADR: Workflow definitions in the trusted config file, compiled at startup and run by nothing yet
 
-- **Status:** Proposed. The operator has not confirmed it, so there is no entry in [docs/decisions.md](../decisions.md).
+- **Status:** Accepted, 2027-01-02 (the entry in [docs/decisions.md](../decisions.md)). The open decisions at the end are not part of it.
 - **Decision scope:** Adds an opt-in `workflows` section to the trusted config file (ticket #177). It is validated and compiled at startup, and it is read by a read-only diagnostic. No stage runs, no route, event, label or policy changes, and a file without the section behaves as before.
 
 ## Context
