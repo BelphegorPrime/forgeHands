@@ -108,7 +108,6 @@ import { LedgerSync } from './ledger-sync.ts';
 import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
 import { createOpenHandsApi, createOpenHandsBackend, type OpenHandsApi } from './openhands.ts';
-import type { ExecutionBackend } from './execution-backend.ts';
 import type { OperatorEntry } from './operator.ts';
 import { OperatorInbox } from './operator-inbox.ts';
 import { OperatorInboxRefresh } from './operator-inbox-refresh.ts';
@@ -153,7 +152,7 @@ export class Dispatcher {
   dry: DryLog;
   private readonly openhands: OpenHandsApi;
   // The execution port: orchestration reaches the agent backend through it, and the OpenHands adapter is the only one today.
-  readonly backend: ExecutionBackend;
+  readonly backend: ReturnType<typeof createOpenHandsBackend>;
   reminder: Reminder;
   notifier: Notifier;
   /** The trace wrapper the webhook and dispatch spans go through; off unless an OTLP endpoint is configured. */
