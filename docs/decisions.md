@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## The first workflow check is the documentation comparison, and it only reports (2027-01-02, #1620)
+
+A factory profile can select the built-in check `documentation-drift`. It runs on every green commit of a pull request, has a time limit and never blocks a merge. Whether a check may block one is a separate decision.
+
 ## A factory profile may only tighten the review rules (2027-01-02, #1618)
 
 A factory profile may lower the number of follow-up rounds and require an OK of the security review for every merge. It cannot loosen a review rule or release a guard.

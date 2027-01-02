@@ -1,13 +1,23 @@
 import { createHash } from 'node:crypto';
+import { documentationCheck } from '../agent/documentation-check.ts';
 import type { CheckSelection, PinnedCheck } from '../types/factory.ts';
+import type { Forge } from '../types/forge.ts';
 
 // The capabilities a trusted check may declare. The closed list is the contract: a check cannot ask for anything the list does not name.
 export const CHECK_CAPABILITIES = ['forge-read'] as const;
 export type CheckCapability = (typeof CHECK_CAPABILITIES)[number];
 
+/** What `forge-read` gives a check: reads only, never the whole forge client. */
+export type ForgeReads = Pick<Forge, 'getPull' | 'readFile'> & {
+  /** The files a pull request changes, both names of a rename; it fails when the list is cut off. */
+  changedFiles(repository: string, number: number): Promise<string[]>;
+};
+/** The access behind each capability. A check gets only the ones it declares. */
+export type CheckPorts = { 'forge-read'?: ForgeReads };
+
 /**
  * A deterministic check built into the application. A check names its inputs and outputs and validates its own input; the registry
- * bounds the time it may take and passes it an abort signal that fires at the bound.
+ * bounds the time it may take and passes it an abort signal that fires at the bound, and the ports of the capabilities it declares.
  */
 export type WorkflowCheck = {
   readonly id: string;
@@ -16,7 +26,7 @@ export type WorkflowCheck = {
   readonly outputs: readonly string[];
   readonly capabilities: readonly CheckCapability[];
   readonly timeoutMs: number;
-  run(input: unknown, signal: AbortSignal): Promise<unknown>;
+  run(input: unknown, signal: AbortSignal, ports: CheckPorts): Promise<unknown>;
 };
 
 /** Only operator configuration (the trusted file and env) is an operator source; a repository's own files never are. */
@@ -99,10 +109,13 @@ export class CheckRegistry {
    * Runs a pinned check. The check must still be registered at the revision it was pinned to; otherwise the caller selects again.
    * The run is bounded by the check's timeoutMs: at the bound the signal aborts and the run rejects.
    */
-  async run(pinned: PinnedCheck, input: unknown): Promise<unknown> {
+  async run(pinned: PinnedCheck, input: unknown, ports: CheckPorts = {}): Promise<unknown> {
     const check = this.#checks.get(pinned.id);
     if (!check || revisionOf(check) !== pinned.revision)
       throw new Error('workflow check ' + pinned.id + ' changed since it was pinned; select it again');
+    const declared: CheckPorts = Object.fromEntries(
+      check.capabilities.filter((name) => this.#granted.has(name) && ports[name]).map((name) => [name, ports[name]]),
+    );
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bound = new Promise<never>((_, reject) => {
@@ -112,17 +125,17 @@ export class CheckRegistry {
       }, check.timeoutMs);
     });
     try {
-      return await Promise.race([check.run(input, controller.signal), bound]);
+      return await Promise.race([check.run(input, controller.signal, declared), bound]);
     } finally {
       clearTimeout(timer);
     }
   }
 }
 
-/** The built-in checks the composition root registers. None is shipped yet: the seam exists, and an operator cannot add one. */
-export const builtinWorkflowChecks: readonly WorkflowCheck[] = [];
+/** The built-in checks the composition root registers. An operator selects from them and cannot add one. */
+export const builtinWorkflowChecks: readonly WorkflowCheck[] = [documentationCheck];
 
-/** The registry the application uses: the built-in checks, and no capability granted (an operator grant setting does not exist yet). */
+/** The registry the application uses: the built-in checks, which may read the forge. No other capability exists, so none of them can write. */
 export function createCheckRegistry(): CheckRegistry {
-  return new CheckRegistry({ checks: builtinWorkflowChecks, grantedCapabilities: [] });
+  return new CheckRegistry({ checks: builtinWorkflowChecks, grantedCapabilities: ['forge-read'] });
 }

@@ -342,7 +342,7 @@ export const sensitiveRoutes = () =>
     'ci:success': { profile: REVIEWER, tier: 'strong', max_iterations: 60, on: 'ci_success' },
     'sensitive:review': { profile: SECURITY, tier: 'strong', max_iterations: 60, on: 'sensitive_review' },
   });
-export async function buildSensitive(files, { comments = [], extra = {} } = {}) {
+export async function buildSensitive(files, { comments = [], extra = {}, checks = undefined } = {}) {
   const config = loadConfig(env(withMerge({ LABEL_ROUTES: sensitiveRoutes(), HUMAN_LOGIN: 'marcel', ...extra })));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
@@ -357,7 +357,9 @@ export async function buildSensitive(files, { comments = [], extra = {} } = {}) 
   const api = fakeApi();
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  return { config, jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  const now = () => ctx.clock;
+  const dispatcher = createDispatcher(config, jobs, send, quiet, now, undefined, undefined, undefined, checks);
+  return { config, jobs, forgejo, dispatcher };
 }
 // ---- who gets the next free slot: weights between repositories, the oldest ticket within one
 export async function buildQueue(extra, tickets, file = 'jobs.json') {

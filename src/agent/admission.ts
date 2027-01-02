@@ -14,6 +14,7 @@ import {
 import { prKey } from '../utils/keys.ts';
 import { isOperatorTicket } from './operator.ts';
 import { admittedReleases } from './release-flow.ts';
+import { factoryOf } from '../runtime/config/factory-profiles.ts';
 import { rootNumber } from './root-age.ts';
 import { ROUND_KINDS } from './run-states.ts';
 
@@ -52,7 +53,7 @@ export interface AdmissionHost {
   rememberOrigin(job: Job): void;
   sameHeadReviewEligible(event: ForgeEvent): Promise<boolean>;
   startSecurityReview(event: ForgeEvent): Promise<void>;
-  reportDocumentationDrift(event: ForgeEvent): Promise<void>;
+  reportDocumentationDrift(event: ForgeEvent, pins?: Job['checks']): Promise<void>;
   clearApproval(event: ForgeEvent): Promise<void>;
   tick(): Promise<void>;
   onOperatorTicket(event: ForgeEvent): Promise<{ status: string }>;
@@ -208,6 +209,7 @@ export class Admission {
           status: 'waiting',
           waiting_for_run: true,
           ...(baseBranch ? { base_branch: baseBranch } : {}),
+          ...this.pinnedChecks(event, kind),
           created: this.host.now(),
         });
         this.host.rememberOrigin(deferred);
@@ -294,6 +296,7 @@ export class Admission {
       ...(open.length ? { waiting_for: [...open], waiting_for_local: open.local ?? [] } : {}),
       ...(baseBranch ? { base_branch: baseBranch } : {}),
       ...(root !== event.issue.number ? { root } : {}),
+      ...this.pinnedChecks(event, kind),
       created: this.host.now(),
     });
     this.host.rememberOrigin(job);
@@ -309,10 +312,18 @@ export class Admission {
     if (event.pull_request) await this.host.clearApproval(event);
     if (kind === 'ci_success') {
       await this.host.startSecurityReview(event);
-      await this.host.reportDocumentationDrift(event);
+      await this.host.reportDocumentationDrift(event, job.checks);
     }
     if (wake) this.host.tick().catch((error) => this.host.logger().error('dispatch failed:', error.message));
     return { status: 'queued' };
+  }
+
+  // The review of a green commit keeps the checks its factory profile selects as they are now. It may wait for a run or across a restart,
+  // and must not run another version of a check than the one it was admitted with.
+  private pinnedChecks(event: ForgeEvent, kind: string | undefined): Pick<Job, 'checks'> {
+    if (kind !== 'ci_success') return {};
+    const checks = factoryOf(this.host.config().factoryProfiles, event.repository.full_name)?.checks;
+    return checks?.length ? { checks: structuredClone(checks) } : {};
   }
 
   // A worker's ticket runs on the branch its Base line names, or on the default branch when it names none. A Base the forge cannot confirm

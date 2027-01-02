@@ -42,6 +42,7 @@ import {
   clockService,
   deliveryCheckService,
   directConfig,
+  documentationDriftService,
   fetchService,
   idleReporterService,
   jobLedger,
@@ -86,7 +87,7 @@ import { isBotPull } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
-import { documentationDrift, releaseFlowPort } from './composition.ts';
+import { releaseFlowPort } from './composition.ts';
 import { type LimitOverrides, type RuntimeLimitValues } from './control-limits.ts';
 import { DecisionWorkflow } from './decision-workflow.ts';
 import { DeliveryCheck } from './delivery.ts';
@@ -238,8 +239,7 @@ export class Dispatcher {
   revertKeeper: RevertKeeper;
   branchRefresher: BranchRefresher;
   securityReview: SecurityReview;
-  // Built in composition.ts, so that the dispatcher does not depend on the module of the report.
-  reportDocumentationDrift: (event: ForgeEvent) => Promise<void>;
+  reportDocumentationDrift: (event: ForgeEvent, pins?: Job['checks']) => Promise<void>;
   deliveryCheck: DeliveryCheck;
   ticketCleanup: TicketCleanup;
   branchCleanup: BranchCleanup;
@@ -271,6 +271,10 @@ export class Dispatcher {
     @inject(revertKeeperService) revertKeeper: RevertKeeper,
     @inject(branchRefresherService) branchRefresher: BranchRefresher,
     @inject(idleReporterService) idleReporter: IdleReporter,
+    @inject(documentationDriftService) reportDocumentationDrift: (
+      event: ForgeEvent,
+      pins?: Job['checks'],
+    ) => Promise<void>,
     @inject(stateFilesService) files: StateFiles,
     @inject(notifierService, { isOptional: true }) notifier?: Notifier,
     @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
@@ -278,6 +282,7 @@ export class Dispatcher {
     this.revertKeeper = revertKeeper;
     this.branchRefresher = branchRefresher;
     this.idleReporter = idleReporter;
+    this.reportDocumentationDrift = reportDocumentationDrift;
     this.nudger = nudger;
     this.waitKeeper = waitKeeper;
     this.securityReview = securityReview;
@@ -366,7 +371,7 @@ export class Dispatcher {
       rememberOrigin: (job) => this.rememberOrigin(job),
       sameHeadReviewEligible: (event) => this.sameHeadReviewEligible(event),
       startSecurityReview: (event) => this.securityReview.startSecurityReview(event),
-      reportDocumentationDrift: (event) => this.reportDocumentationDrift(event),
+      reportDocumentationDrift: (event, pins) => this.reportDocumentationDrift(event, pins),
       clearApproval: (event) => this.merger.clearApproval(event),
       tick: () => this.tick(),
       onOperatorTicket: (event) => this.onOperatorTicket(event),
@@ -386,7 +391,6 @@ export class Dispatcher {
         handoverDeps: () => d.handoverDeps(),
       }),
     );
-    this.reportDocumentationDrift = documentationDrift(() => d);
     this.epicReviews = new EpicReviews(
       livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
         issueKey: (event) => d.issueKey(event),

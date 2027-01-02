@@ -183,7 +183,7 @@ export interface SchedulerHost {
   preflight: Pick<TicketPreflight, 'notesOf'>;
   revertKeeper: Pick<RevertKeeper, 'reviewSource'>;
   securityReview: Pick<SecurityReview, 'startSecurityReview'>;
-  reportDocumentationDrift(event: ForgeEvent): Promise<void>;
+  reportDocumentationDrift(event: ForgeEvent, pins?: Job['checks']): Promise<void>;
   waitKeeper: Pick<WaitKeeper, 'filesBlockers'>;
   runHistory: Pick<RunHistory, 'publish'>;
   tracing: Tracing;
@@ -581,7 +581,7 @@ export class Scheduler {
     await this.host.merger.clearApproval(event);
     if (kind === 'ci_success') {
       await this.host.securityReview.startSecurityReview(event);
-      await this.host.reportDocumentationDrift(event);
+      await this.host.reportDocumentationDrift(event, job.checks);
     }
     return true;
   }
