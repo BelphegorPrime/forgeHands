@@ -52,6 +52,7 @@ export interface AdmissionHost {
   rememberOrigin(job: Job): void;
   sameHeadReviewEligible(event: ForgeEvent): Promise<boolean>;
   startSecurityReview(event: ForgeEvent): Promise<void>;
+  reportDocumentationDrift(event: ForgeEvent): Promise<void>;
   clearApproval(event: ForgeEvent): Promise<void>;
   tick(): Promise<void>;
   onOperatorTicket(event: ForgeEvent): Promise<{ status: string }>;
@@ -306,7 +307,10 @@ export class Admission {
     if (open.length) return { status: 'waiting' };
     // The earlier approval does not cover what this run will push or review.
     if (event.pull_request) await this.host.clearApproval(event);
-    if (kind === 'ci_success') await this.host.startSecurityReview(event);
+    if (kind === 'ci_success') {
+      await this.host.startSecurityReview(event);
+      await this.host.reportDocumentationDrift(event);
+    }
     if (wake) this.host.tick().catch((error) => this.host.logger().error('dispatch failed:', error.message));
     return { status: 'queued' };
   }

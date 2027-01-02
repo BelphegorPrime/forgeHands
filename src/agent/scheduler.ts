@@ -186,6 +186,7 @@ export interface SchedulerHost {
   preflight: Pick<TicketPreflight, 'notesOf'>;
   revertKeeper: Pick<RevertKeeper, 'reviewSource'>;
   securityReview: Pick<SecurityReview, 'startSecurityReview'>;
+  reportDocumentationDrift(event: ForgeEvent): Promise<void>;
   waitKeeper: Pick<WaitKeeper, 'filesBlockers'>;
   runHistory: Pick<RunHistory, 'publish'>;
   tracing: Tracing;
@@ -564,7 +565,10 @@ export class Scheduler {
     delete job.waiting_for_run;
     job.status = 'queued';
     await this.host.merger.clearApproval(event);
-    if (kind === 'ci_success') await this.host.securityReview.startSecurityReview(event);
+    if (kind === 'ci_success') {
+      await this.host.securityReview.startSecurityReview(event);
+      await this.host.reportDocumentationDrift(event);
+    }
     return true;
   }
 
