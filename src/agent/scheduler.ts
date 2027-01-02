@@ -41,12 +41,7 @@ import { controlBlocks } from './control.ts';
 import { activeLimitOverride, activeRuntimeLimits, type LimitOverrides } from './control-limits.ts';
 import type { DeliveryCheck } from './delivery.ts';
 import { verifyReviewerIdentity } from './epic-reviewer-identity.ts';
-import {
-  credentialRoleOf,
-  enrolledRoutingHold,
-  enrolledStartSecrets,
-  managedReviewerSecrets,
-} from './epic-reviewer-start.ts';
+import { credentialRoleOf, enrolledStartSecrets, managedReviewerSecrets } from './epic-reviewer-start.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
@@ -227,12 +222,26 @@ export interface SchedulerHost {
 // ForgeHands runs one forge instance today, so its grant brokers are keyed by this name until a repository is routed to an instance (epic #1412).
 const REPOSITORY_GRANT_INSTANCE = 'default';
 
+function enrolledBinding(
+  config: DirectConfig,
+  repository: string,
+): { ok: true; url: string } | { ok: false; reason: string } {
+  const routing = config.repositoryInstanceRouting;
+  const binding = routing?.bindings.get(repository);
+  if (binding === undefined) return { ok: false, reason: 'repository instance binding is missing' };
+  if (binding === null) return { ok: false, reason: 'repository instance binding is ambiguous' };
+  const instance = routing?.instances.get(binding);
+  if (!instance) return { ok: false, reason: 'repository instance binding is unknown' };
+  if (binding !== 'default') return { ok: false, reason: 'repository instance binding is not default' };
+  if (!config.forgeAccess || instance.url !== config.forgeAccess.url || instance.kind !== config.forge)
+    return { ok: false, reason: 'default repository instance does not match the active forge' };
+  return { ok: true, url: instance.url };
+}
+
 export class Scheduler {
   host: SchedulerHost;
   // The brokers of the trusted forge instances, read at each start; an empty map refuses every broker-required role.
   private readonly grantBrokers: RepositoryGrantBrokers;
-  // Whether enrolled repositories are routed to their forge instance (epic #1412). It is off until that exists, so an enrolled start is held.
-  private readonly instanceRouted: boolean;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
   // The control transitions (holds and releases) recorded per job id, see noteControlGate.
   controlTransitions = new Map<string, number>();
@@ -295,10 +304,9 @@ export class Scheduler {
     };
   }
 
-  constructor(host: SchedulerHost, grantBrokers: RepositoryGrantBrokers = new Map(), instanceRouted = false) {
+  constructor(host: SchedulerHost, grantBrokers: RepositoryGrantBrokers = new Map(), _instanceRouted = false) {
     this.host = host;
     this.grantBrokers = grantBrokers;
-    this.instanceRouted = instanceRouted;
   }
 
   /**
@@ -794,6 +802,17 @@ export class Scheduler {
   }
 
   async startJob(job: Job, now: number): Promise<boolean> {
+    const repositoryKey = job.event.repository.full_name.toLowerCase();
+    const credentialEntry = this.host.config.repositoryCredentials?.get(repositoryKey);
+    let enrolledForgeUrl: string | undefined;
+    if (credentialEntry) {
+      const binding = enrolledBinding(this.host.config, repositoryKey);
+      if (!binding.ok) {
+        this.host.logger.error(job.key + ': start held, repository credentials: ' + binding.reason);
+        return false;
+      }
+      enrolledForgeUrl = binding.url;
+    }
     // The dispatch attempt is timed from entry, but a span is emitted only after the eligibility and route checks below pass.
     const candidateAt = this.host.now();
     // A held release never reaches the ordinary route or RunWatcher. This path can only prepare a private draft.
@@ -1033,16 +1052,8 @@ export class Scheduler {
           this.host.logger.error(job.key + ': ' + line),
         );
     };
-    const credentialEntry = this.host.config.repositoryCredentials?.get(repository.toLowerCase());
     if (credentialEntry) {
       const log = (line: string) => this.host.logger.error(job.key + ': ' + line);
-      // Held before the grant request below, so no broker is asked for a start that cannot run.
-      const routing = enrolledRoutingHold(this.instanceRouted);
-      if (routing) {
-        log('start held, repository credentials: ' + routing.reason);
-        if (trial) await this.host.abandonCloneTrial(job.id);
-        return false;
-      }
       const planner = this.host.isPlannerLabel(job.label);
       const role = credentialRoleOf({ kind: route.kind, planner, managed });
       const effectiveRole = credentialRoleOf({ kind: effective.kind, planner, managed });
@@ -1068,7 +1079,7 @@ export class Scheduler {
         entry: credentialEntry,
         role,
         effectiveRole,
-        forgeUrl: this.host.config.forgeAccess?.url,
+        forgeUrl: enrolledForgeUrl,
         tokenName: forgeTraits(this.host.config).tokenSecret,
         gitConfigGlobal,
         grant,
@@ -1230,6 +1241,9 @@ export class Scheduler {
                 history,
                 base,
                 discussion,
+                enrolledForgeUrl
+                  ? forgeTraits(this.host.config).cloneUrl(enrolledForgeUrl, repositoryKey)
+                  : undefined,
               ) +
               handbackLine(job) +
               stallLine(job.event) +

@@ -231,6 +231,7 @@ function buildPullRequestPrompt(
   revert: RevertContext | null,
   base?: string,
   discussion: Discussion = NO_DISCUSSION,
+  trustedCloneUrl?: string,
 ): string {
   const { repository, issue, label, sender } = event;
   // Present on every event that reaches this builder (see buildPrompt); `ci` only on CI events.
@@ -285,9 +286,10 @@ function buildPullRequestPrompt(
       : bot
         ? ', a dependency update by a bot (there is no ticket).'
         : ', the work on issue #' + issue.number + '.');
-  const clone = repository.clone_url
+  const cloneUrl = trustedCloneUrl ?? repository.clone_url;
+  const clone = cloneUrl
     ? 'Work in a fresh clone of ' +
-      repository.clone_url +
+      cloneUrl +
       ' at ' +
       dir +
       ' (use ' +
@@ -744,7 +746,7 @@ function buildPullRequestPrompt(
 }
 
 // Every sub-issue of an epic is closed: the reviewer checks the epic against the default branch and closes it or says what is missing.
-function buildEpicPrompt(event: ForgeEvent, config: DirectConfig): string {
+function buildEpicPrompt(event: ForgeEvent, config: DirectConfig, trustedCloneUrl?: string): string {
   const { repository, issue } = event;
   const epic = event.epic!;
   const planReview =
@@ -752,6 +754,7 @@ function buildEpicPrompt(event: ForgeEvent, config: DirectConfig): string {
   const trusted = trustedLogins(event, config);
   const agent = agentApi(config, repository.full_name);
   const dir = workspacePath(config, event);
+  const cloneUrl = trustedCloneUrl ?? repository.clone_url;
   return [
     agent.name +
       ' epic #' +
@@ -764,9 +767,9 @@ function buildEpicPrompt(event: ForgeEvent, config: DirectConfig): string {
         ? epic.children.map((child) => '#' + child.number + ' ' + child.title).join('; ')
         : 'none listed') +
       '. Review the epic. You do not change code and you do not create issues.',
-    repository.clone_url
+    cloneUrl
       ? 'Work in a fresh clone of ' +
-        repository.clone_url +
+        cloneUrl +
         ' at ' +
         dir +
         ' on the default branch' +
@@ -830,7 +833,7 @@ function buildEpicPrompt(event: ForgeEvent, config: DirectConfig): string {
 
 // The default branch is red after a merge ForgeHands made (REVERT_ON_RED): the run reverts that merge in a pull request of its own. It does not fix
 // forward: the revert is the fix, and a revert that cannot be done is said on the original pull request.
-function buildRevertPrompt(event: ForgeEvent, config: DirectConfig): string {
+function buildRevertPrompt(event: ForgeEvent, config: DirectConfig, trustedCloneUrl?: string): string {
   const { repository, issue, ci } = event;
   // The branch the red run ran on (a release branch or the default branch): the revert goes back onto that branch, not onto the default one.
   const branch = ci?.branch || repository.default_branch || 'the default branch';
@@ -838,6 +841,7 @@ function buildRevertPrompt(event: ForgeEvent, config: DirectConfig): string {
   const number = issue.number;
   const agent = agentApi(config, repository.full_name);
   const dir = workspacePath(config, event);
+  const cloneUrl = trustedCloneUrl ?? repository.clone_url;
   return [
     'Commit ' +
       sha +
@@ -848,9 +852,9 @@ function buildRevertPrompt(event: ForgeEvent, config: DirectConfig): string {
       ' broke the CI' +
       (ci!.html_url ? ' (failed run: ' + ci!.html_url + ')' : '') +
       '. You revert it.',
-    repository.clone_url
+    cloneUrl
       ? 'Work in a fresh clone of ' +
-        repository.clone_url +
+        cloneUrl +
         ' at ' +
         dir +
         ' (use ' +
@@ -1173,11 +1177,12 @@ export function buildPrompt(
   history?: PromptHistory,
   base?: string,
   discussion?: Discussion,
+  trustedCloneUrl?: string,
 ): string {
   if (event.scopeApproval) return buildScopeApprovalPrompt(event, config);
   const block = historyBlockLines(history).join('\n');
   const variant =
-    buildVariantPrompt(event, config, checks, notes, laterReview, revert, base, discussion) +
+    buildVariantPrompt(event, config, checks, notes, laterReview, revert, base, discussion, trustedCloneUrl) +
     (block ? '\n\n' + block : '');
   return isManagedEpic(event, config) ? variant : variant + '\n' + GIT_AUTH_RULE;
 }
@@ -1226,15 +1231,18 @@ function buildVariantPrompt(
   revert: RevertContext | null = null,
   base?: string,
   discussion: Discussion = NO_DISCUSSION,
+  trustedCloneUrl?: string,
 ): string {
   if (isManagedEpic(event, config)) return buildManagedEpicPrompt(event, config);
-  if (event.type === 'epic.done') return buildEpicPrompt(event, config);
-  if (event.type === 'ci.main_failure') return buildRevertPrompt(event, config);
-  if (event.pull_request) return buildPullRequestPrompt(event, config, checks, laterReview, revert, base, discussion);
+  if (event.type === 'epic.done') return buildEpicPrompt(event, config, trustedCloneUrl);
+  if (event.type === 'ci.main_failure') return buildRevertPrompt(event, config, trustedCloneUrl);
+  if (event.pull_request)
+    return buildPullRequestPrompt(event, config, checks, laterReview, revert, base, discussion, trustedCloneUrl);
   const { repository, issue, label, sender } = event;
   const trusted = trustedLogins(event, config);
   const agent = agentApi(config, repository.full_name);
   const dir = workspacePath(config, event);
+  const cloneUrl = trustedCloneUrl ?? repository.clone_url;
   return [
     agent.name +
       ' issue #' +
@@ -1263,9 +1271,9 @@ function buildVariantPrompt(
             '): that comment is the reason, read it first.',
         ]
       : []),
-    repository.clone_url
+    cloneUrl
       ? 'Work in a fresh clone of ' +
-        repository.clone_url +
+        cloneUrl +
         ' at ' +
         dir +
         ' (use ' +
