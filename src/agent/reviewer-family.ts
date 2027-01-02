@@ -12,9 +12,9 @@ export type FamilyDecision =
 
 export const UNKNOWN_FAMILY: FamilyEvidence = { origin: 'unknown' };
 
-// The conversation read of the deployed OpenHands version names no executed-model field in this repository (the
-// requested model in agent.llm.model is the configured alias, not what ran). Until the operator supplies the version and a
-// redacted example, every attempt is unknown. This function is the one seam where that field gets read.
+// Agent server v1.73.1 (Agent Canvas 1.60.1) has no field for the model that ran: agent.llm.model and the model in the metrics
+// are both the configured name, also when a gateway chose another one. Until a version has such a field, every attempt is
+// unknown. This function is the one seam where that field gets read.
 export function attemptFamily(_conversation: unknown): FamilyEvidence {
   return UNKNOWN_FAMILY;
 }
