@@ -378,11 +378,13 @@ export class RunWatcher {
         const data = (await response.json()) as Json;
         state = data.execution_status || data.status;
         const cost = conversationCost(data);
-        const costSeen = job.cost_seen ?? job.cost ?? 0;
-        if (cost !== null && (cost > costSeen || (cost === 0 && job.cost === undefined && costSeen === 0))) {
-          job.cost = (job.cost ?? 0) + (cost - costSeen);
-          job.cost_seen = cost;
-          usageChanged = true;
+        if (cost !== null) {
+          const checkpoint = job.cost_seen !== undefined;
+          if (job.cost !== cost || checkpoint) {
+            job.cost = cost;
+            delete job.cost_seen;
+            usageChanged = true;
+          }
         }
         const usage = tokenUsage(data);
         if (usage && this.observeTokens(job, usage)) usageChanged = true;
