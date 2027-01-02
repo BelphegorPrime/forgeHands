@@ -1,5 +1,6 @@
 // The repository engineering contract (#1616): read from a pinned base commit, added to the operator floor, never able to weaken it.
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   composeRepoContract,
@@ -191,6 +192,17 @@ test('repository contract: a candidate head that drops a documentation mapping i
   assert.deepEqual(weakeningReasons(base, dropped), ['documentation_removed']);
   const narrowed = parseAsRead(contractText('documentation:\n  - path: README.md\n    covers: []\n'));
   assert.deepEqual(weakeningReasons(base, narrowed), ['documentation_coverage_removed']);
+});
+
+test("repository contract: this repository's own contract is valid, names only existing paths and adds no merge requirement", () => {
+  const root = new URL('../', import.meta.url);
+  const parsed = parseRepoContract(readFileSync(new URL(REPO_CONTRACT_PATH, root), 'utf8'));
+  assert.ok(parsed.ok, parsed.ok ? '' : parsed.reason);
+  const { documentation, requiredChecks, reviewRoles, reviewMinChangedFiles } = parsed.contract;
+  assert.ok(documentation.length > 0);
+  for (const path of documentation.flatMap((mapping) => [mapping.path, ...mapping.covers]))
+    assert.ok(existsSync(new URL(path, root)), path + ' does not exist: update .forgehands/contract.yaml');
+  assert.deepEqual([requiredChecks, reviewRoles, reviewMinChangedFiles], [[], [], undefined]);
 });
 
 function parseAsRead(text: string) {

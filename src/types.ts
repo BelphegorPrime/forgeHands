@@ -244,10 +244,22 @@ export type RepositoryCredentials = ReadonlyMap<
   Readonly<Partial<Record<RepositoryCredentialRole, RepositoryCredential>>>
 >;
 
+/**
+ * The trusted repository-to-instance routing snapshot read from the mounted config file. A canonical lowercase `owner/repo` key maps to
+ * an instance name, or to null when its entry is ambiguous or malformed; a repository without an entry has no binding. The instance map
+ * exposes only the name, URL and kind of each resolved instance, never a token or webhook secret.
+ */
+export type RepositoryInstanceRouting = {
+  bindings: ReadonlyMap<string, string | null>;
+  instances: ReadonlyMap<string, { url: string; kind: ForgeKind }>;
+};
+
 export interface DirectConfig extends BaseConfig {
   legacyReleasePreparation?: LegacyReleasePreparationConfig;
   /** openHands.repositoryCredentials from the trusted config file (decoded by runtime/config/repository-credentials.ts). Absent unless the operator sets it. */
   repositoryCredentials?: RepositoryCredentials;
+  /** Top-level repositoryInstances from the trusted config file, decoded at startup; absent when no mounted file supplies it. */
+  repositoryInstanceRouting?: RepositoryInstanceRouting;
   tracing: TraceConfig;
   apiUrl: string;
   apiKey: string;
@@ -310,6 +322,10 @@ export interface DirectConfig extends BaseConfig {
   verdictSource: VerdictSource;
   /** REVIEWER_FAMILY_POLICY: off (default), preferred (report an unknown or same family) or required (hold the run on it). See agent/reviewer-family.ts. */
   reviewerFamilyPolicy?: ReviewerFamilyPolicy;
+  /** REPO_CONTRACT_GATE: the merge gate also applies `.forgehands/contract.yaml` of the base branch. Off by default. See agent/contract-gate.ts. */
+  repoContractGate?: boolean;
+  /** DOCUMENTATION_DRIFT_REPORT: comment when a mapped document was not changed with its sources. Off by default. See agent/documentation-drift.ts. */
+  documentationDriftReport?: boolean;
   /** REQUIRED_APPROVALS: how many distinct reviewers must approve the head commit (review and both). */
   requiredApprovals: number;
   approvalGraceMs: number;

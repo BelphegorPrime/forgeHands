@@ -70,6 +70,8 @@ export const configSections = {
     stuckPrMinutes: ['STUCK_PR_MINUTES', 'number'],
     verdictSource: ['VERDICT_SOURCE', 'text'],
     reviewerFamilyPolicy: ['REVIEWER_FAMILY_POLICY', 'text'],
+    repoContractGate: ['REPO_CONTRACT_GATE', 'flag'],
+    documentationDriftReport: ['DOCUMENTATION_DRIFT_REPORT', 'flag'],
   },
   bots: {
     authors: ['BOT_AUTHORS', 'list'],

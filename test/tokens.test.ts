@@ -7,6 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { parseAttemptUsage } from '#src/agent/attempt-usage.js';
 import { Dispatcher, tokenUsage } from '#src/agent/dispatch.js';
 import { conversationCost } from '#src/agent/run-states.js';
 import { loadConfig } from '#src/config.js';
@@ -54,11 +55,12 @@ const call = (prompt, completion, cache = 0, reasoning = 0, cacheWrite = 0) => (
 
 // OpenHands: each conversation has a state, a usage (stats.usage_to_metrics) and can answer a read with an error (`failRead`).
 function openhands() {
-  const world = { states: {}, usage: {}, failRead: false, started: 0 };
+  const world = { states: {}, usage: {}, failRead: false, failStart: false, started: 0 };
   world.send = async (url, request) => {
     const path = new URL(url).pathname;
     const reply = (status, value) => ({ ok: status >= 200 && status < 300, status, json: async () => value });
     if (request.method === 'POST' && path === '/api/conversations') {
+      if (world.failStart) return reply(503, {});
       world.started += 1;
       return reply(201, { id: 'conv-' + world.started });
     }
@@ -370,43 +372,141 @@ test('conversationCost distinguishes missing and empty metrics from explicit zer
   assert.equal(conversationCost({}), null);
   assert.equal(conversationCost({ stats: { usage_to_metrics: {} } }), null);
   assert.equal(conversationCost({ stats: { usage_to_metrics: { model: {} } } }), null);
-  assert.equal(conversationCost({ stats: { usage_to_metrics: { model: { accumulated_cost: 0 } } } }), 0);
+  assert.equal(
+    conversationCost({
+      stats: { usage_to_metrics: { model: { accumulated_cost: 0, accumulated_token_usage: { prompt_tokens: 0 } } } },
+    }),
+    0,
+  );
 });
-test('conversationCost returns null when every observed cost is invalid', () => {
+test('conversationCost omits a cost whose own entry has no tokens, even beside a token-bearing entry', () => {
   assert.equal(
     conversationCost({
       stats: {
         usage_to_metrics: {
-          text: { accumulated_cost: '3' },
-          negative: { accumulated_cost: -4 },
-          nil: { accumulated_cost: null },
-          nan: { accumulated_cost: NaN },
-          infinity: { accumulated_cost: Infinity },
+          costOnly: { accumulated_cost: 5 },
+          tokensOnly: { accumulated_token_usage: { prompt_tokens: 3 } },
+        },
+      },
+    }),
+    null,
+  );
+  assert.equal(
+    conversationCost({
+      stats: {
+        usage_to_metrics: {
+          tokensOnly: { token_usages: [{ prompt_tokens: 3 }] },
+          costOnly: { accumulated_cost: 5, accumulated_token_usage: { prompt_tokens: -1 } },
         },
       },
     }),
     null,
   );
 });
-test('conversationCost sums only finite nonnegative numeric metrics costs', () => {
+test('conversationCost returns null when every observed cost is invalid', () => {
+  const tokens = { accumulated_token_usage: { prompt_tokens: 0 } };
   assert.equal(
     conversationCost({
       stats: {
         usage_to_metrics: {
-          a: { accumulated_cost: 1.25 },
-          b: { accumulated_cost: 2 },
-          c: { accumulated_cost: 0 },
-          text: { accumulated_cost: '3' },
-          negative: { accumulated_cost: -4 },
-          nil: { accumulated_cost: null },
-          nan: { accumulated_cost: NaN },
-          infinity: { accumulated_cost: Infinity },
+          text: { ...tokens, accumulated_cost: '3' },
+          negative: { ...tokens, accumulated_cost: -4 },
+          nil: { ...tokens, accumulated_cost: null },
+          nan: { ...tokens, accumulated_cost: NaN },
+          infinity: { ...tokens, accumulated_cost: Infinity },
         },
       },
     }),
-    3.25,
+    null,
   );
-  assert.equal(conversationCost({ metrics: { usage_to_metrics: { a: { accumulated_cost: 4 } } } }), null);
+});
+test('conversationCost keeps the one eligible cost among malformed entries', () => {
+  assert.equal(
+    conversationCost({
+      stats: {
+        usage_to_metrics: {
+          valid: { accumulated_cost: 1.25, accumulated_token_usage: { prompt_tokens: 0 } },
+          text: { accumulated_cost: '3', accumulated_token_usage: { prompt_tokens: 0 } },
+          negative: { accumulated_cost: -4, accumulated_token_usage: { prompt_tokens: 0 } },
+          nil: { accumulated_cost: null },
+          nan: { accumulated_cost: NaN, accumulated_token_usage: { prompt_tokens: 0 } },
+          infinity: { accumulated_cost: Infinity, accumulated_token_usage: { prompt_tokens: 0 } },
+          costOnly: { accumulated_cost: 2 },
+        },
+      },
+    }),
+    1.25,
+  );
+});
+test('conversationCost accepts legacy per-call tokens in stats and explicit zero cost and token', () => {
+  assert.equal(
+    conversationCost({
+      stats: { usage_to_metrics: { old: { token_usages: [{ prompt_tokens: 4 }], accumulated_cost: 2 } } },
+    }),
+    2,
+  );
+  assert.equal(
+    conversationCost({
+      stats: { usage_to_metrics: { zero: { token_usages: [{ cache_write_tokens: 0 }], accumulated_cost: 0 } } },
+    }),
+    0,
+  );
+});
+test('conversationCost omits an ambiguous cost when two entries qualify, even with unequal amounts', () => {
+  assert.equal(
+    conversationCost({
+      stats: {
+        usage_to_metrics: {
+          a: { accumulated_cost: 1.25, accumulated_token_usage: { prompt_tokens: 0 } },
+          b: { accumulated_cost: 2, token_usages: [{ prompt_tokens: 0 }] },
+        },
+      },
+    }),
+    null,
+  );
+});
+test('tokenUsage keeps its legacy metrics fallback while conversationCost reads only stats', () => {
+  const data = {
+    metrics: { usage_to_metrics: { old: { token_usages: [{ prompt_tokens: 4 }], accumulated_cost: 2 } } },
+  };
+  assert.deepEqual(tokenUsage(data), { prompt: 4 });
+  assert.equal(conversationCost(data), null);
+});
+test('parseAttemptUsage preserves a same-entry cost and omits an unpaired or ambiguous one without losing tokens', () => {
+  const zero = {
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    reasoning_tokens: 0,
+  };
+  const tokens = { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 };
+  const base = {
+    requestedModel: null,
+    actualModel: null,
+    actualProvider: null,
+    tokens,
+    costAmount: null,
+    costCurrency: null,
+  };
+  const stats = (usage_to_metrics) => ({ stats: { usage_to_metrics } });
+  assert.deepEqual(parseAttemptUsage(stats({ model: { accumulated_token_usage: zero, accumulated_cost: 1.5 } })), {
+    ...base,
+    costAmount: 1.5,
+  });
+  assert.deepEqual(
+    parseAttemptUsage(stats({ costOnly: { accumulated_cost: 3 }, tokens: { accumulated_token_usage: zero } })),
+    base,
+  );
+  assert.deepEqual(
+    parseAttemptUsage(
+      stats({
+        a: { accumulated_token_usage: zero, accumulated_cost: 1.5 },
+        b: { accumulated_token_usage: zero, accumulated_cost: 2.5 },
+      }),
+    ),
+    base,
+  );
 });
 test('/status.json adds the tokens of the last 7 days per repository and tier, and leaves older runs out', async () => {
   const t = await setup();
@@ -495,8 +595,11 @@ test('/status.json adds the tokens of the last 7 days per repository and tier, a
   assert.equal(tiers.free.last_30_days.started, 4, 'the runs of 30 days are still counted in the window');
 });
 
-async function pollCost(t, job, observed, total, seen) {
-  t.oh.usage[job.conversation_id] = observed === undefined ? {} : { model: { accumulated_cost: observed } };
+async function pollCost(t, job, observed, total, seen = undefined) {
+  t.oh.usage[job.conversation_id] =
+    observed === undefined
+      ? {}
+      : { model: { accumulated_cost: observed, accumulated_token_usage: { prompt_tokens: 0 } } };
   await t.dispatcher.tick();
   const reloaded = new JobStore(t.jobs.file);
   await reloaded.load();
@@ -504,63 +607,80 @@ async function pollCost(t, job, observed, total, seen) {
   assert.ok(stored);
   assert.equal(Object.hasOwn(stored, 'cost'), total !== undefined);
   assert.equal(stored.cost, total);
+  assert.equal(Object.hasOwn(stored, 'cost_seen'), seen !== undefined);
   assert.equal(stored.cost_seen, seen);
   return stored;
 }
 
-test('errored retry conversation cost is persisted once across replacement polls', async () => {
+test('errored retry conversation cost is cleared only when the replacement conversation starts', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-cost-retry');
-  t.oh.usage['conv-cost-retry'] = { model: { accumulated_cost: 4 } };
+  t.oh.usage['conv-cost-retry'] = {
+    model: { accumulated_cost: 4, accumulated_token_usage: { prompt_tokens: 0 } },
+  };
   t.oh.states['conv-cost-retry'] = 'error';
   await t.dispatcher.tick();
   assert.equal(job.status, 'queued');
   assert.equal(job.cost, 4);
-  assert.equal(job.cost_seen, 4);
+  assert.equal(job.cost_seen, undefined);
   let store = new JobStore(t.jobs.file);
   await store.load();
   let persisted = store.jobs.get(job.id)!;
   assert.equal(persisted.cost, 4);
-  assert.equal(persisted.cost_seen, 4);
+  assert.equal(persisted.cost_seen, undefined);
 
   clock = job.next_try + 1;
+  t.oh.failStart = true;
   await t.dispatcher.tick();
-  assert.equal(job.status, 'running');
-  assert.notEqual(job.conversation_id, 'conv-cost-retry');
-  assert.equal(job.cost, 4);
-  assert.equal(job.cost_seen, 0);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.cost, 4, 'a failed start keeps the old cost until a replacement starts');
+  assert.equal(job.cost_seen, undefined);
   store = new JobStore(t.jobs.file);
   await store.load();
   persisted = store.jobs.get(job.id)!;
   assert.equal(persisted.cost, 4);
-  assert.equal(persisted.cost_seen, 0);
+  assert.equal(persisted.cost_seen, undefined);
 
-  await pollCost(t, job, 1, 5, 1);
-  await pollCost(t, job, 1, 5, 1);
-  await pollCost(t, job, 2, 6, 2);
+  t.oh.failStart = false;
+  clock = job.next_try + 1;
+  await t.dispatcher.tick();
+  assert.equal(job.status, 'running');
+  assert.notEqual(job.conversation_id, 'conv-cost-retry');
+  assert.equal(Object.hasOwn(job, 'cost'), false);
+  assert.equal(Object.hasOwn(job, 'cost_seen'), false);
+  store = new JobStore(t.jobs.file);
+  await store.load();
+  persisted = store.jobs.get(job.id)!;
+  assert.equal(Object.hasOwn(persisted, 'cost'), false);
+  assert.equal(Object.hasOwn(persisted, 'cost_seen'), false);
+
+  await pollCost(t, job, 1, 1);
+  await pollCost(t, job, 1, 1);
+  await pollCost(t, job, 2, 2);
 });
 
-test('running polls persist explicit zero and only raise the cost high-water mark', async () => {
+test('running polls replace reported cost exactly, persisting lower amounts and zero across reloads', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-cost');
   await t.jobs.persist(clock);
-  await pollCost(t, job, undefined, undefined, undefined);
-  await pollCost(t, job, 0, 0, 0);
-  await pollCost(t, job, 1.25, 1.25, 1.25);
-  await pollCost(t, job, 1.25, 1.25, 1.25);
-  await pollCost(t, job, undefined, 1.25, 1.25);
-  await pollCost(t, job, 1, 1.25, 1.25);
-  await pollCost(t, job, 2, 2, 2);
+  await pollCost(t, job, undefined, undefined);
+  await pollCost(t, job, 0, 0);
+  await pollCost(t, job, 1.25, 1.25);
+  await pollCost(t, job, 1.25, 1.25);
+  await pollCost(t, job, undefined, 1.25);
+  await pollCost(t, job, 1, 1);
+  await pollCost(t, job, 0, 0);
+  await pollCost(t, job, 2, 2);
 });
 
-test('running polls ignore invalid-only costs and persist mixed valid costs across reloads', async () => {
+test('running polls ignore invalid-only costs and persist the one valid cost across reloads', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-invalid-mixed-cost');
   await t.jobs.persist(clock);
   t.oh.usage[job.conversation_id] = {
-    first: { accumulated_cost: '9' },
-    second: { accumulated_cost: -1 },
-    third: { accumulated_cost: null },
+    first: { accumulated_cost: '9', accumulated_token_usage: { prompt_tokens: 0 } },
+    second: { accumulated_cost: -1, accumulated_token_usage: { prompt_tokens: 0 } },
+    third: { accumulated_cost: null, accumulated_token_usage: { prompt_tokens: 0 } },
   };
   await t.dispatcher.tick();
   let reloaded = new JobStore(t.jobs.file);
@@ -571,9 +691,9 @@ test('running polls ignore invalid-only costs and persist mixed valid costs acro
   assert.equal(Object.hasOwn(stored, 'cost_seen'), false);
 
   t.oh.usage[job.conversation_id] = {
-    first: { accumulated_cost: 1.25 },
-    second: { accumulated_cost: 2.5 },
-    third: { accumulated_cost: '9' },
+    first: { accumulated_cost: 3.75, accumulated_token_usage: { prompt_tokens: 0 } },
+    second: { accumulated_cost: '9', accumulated_token_usage: { prompt_tokens: 0 } },
+    third: { accumulated_cost: 2.5 },
   };
   await t.dispatcher.tick();
   reloaded = new JobStore(t.jobs.file);
@@ -581,41 +701,78 @@ test('running polls ignore invalid-only costs and persist mixed valid costs acro
   stored = reloaded.jobs.get(job.id);
   assert.ok(stored);
   assert.equal(stored.cost, 3.75);
-  assert.equal(stored.cost_seen, 3.75);
+  assert.equal(Object.hasOwn(stored, 'cost_seen'), false);
 });
 
-test('legacy jobs use their stored total as the baseline, including zero', async () => {
-  for (const cost of [0, 4]) {
+test('missing and ambiguous cost readings leave stored cost and checkpoint untouched', async () => {
+  const t = await setup();
+  const id = 'conv-unobserved';
+  const job = addRunning(t, 'ai:changes', id, { cost: 4, cost_seen: 2 });
+  await t.jobs.persist(clock);
+
+  await pollCost(t, job, undefined, 4, 2);
+  assert.equal(job.cost, 4);
+  assert.equal(job.cost_seen, 2);
+
+  t.oh.usage[id] = {
+    first: { accumulated_cost: 1.25, accumulated_token_usage: { prompt_tokens: 0 } },
+    second: { accumulated_cost: 2, token_usages: [{ prompt_tokens: 0 }] },
+  };
+  await t.dispatcher.tick();
+  assert.equal(job.cost, 4, 'an ambiguous reading leaves stored cost untouched');
+  assert.equal(job.cost_seen, 2);
+  const reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  const stored = reloaded.jobs.get(job.id);
+  assert.ok(stored);
+  assert.equal(stored.cost, 4);
+  assert.equal(stored.cost_seen, 2);
+
+  await pollCost(t, job, 3, 3);
+});
+
+test('legacy stored cost and optional checkpoint are replaced rather than added to', async () => {
+  const cases = [
+    { stored: { cost: 0 }, observed: 2, expected: 2 },
+    { stored: { cost: 0, cost_seen: 0 }, observed: 0, expected: 0 },
+    { stored: { cost: 4 }, observed: 2, expected: 2 },
+    { stored: { cost: 4, cost_seen: 2 }, observed: 3, expected: 3 },
+    { stored: { cost: 4, cost_seen: 4 }, observed: 4, expected: 4 },
+  ];
+  for (const { stored, observed, expected } of cases) {
     const t = await setup();
-    const job = addRunning(t, 'ai:changes', 'conv-legacy', { cost });
+    const job = addRunning(t, 'ai:changes', 'conv-legacy', stored);
     await t.jobs.persist(clock);
-    await pollCost(t, job, 0, cost, undefined);
-    await pollCost(t, job, cost + 1, cost + 1, cost + 1);
+    await pollCost(t, job, observed, expected);
+    await pollCost(t, job, observed, expected);
   }
 });
 
-test('same-conversation resume persists only growth even on terminal snapshots during settle', async () => {
+test('same-conversation resume keeps cost on a missing read and replaces it on eligible reads', async () => {
   const t = await setup();
   const id = 'conv-resume';
   const job = addRunning(t, 'ai:changes', id, { cost: 8, cost_seen: 2 });
   t.oh.states[id] = 'stuck';
-  const resumed = await pollCost(t, job, 3, 9, 3);
+  const missing = await pollCost(t, job, undefined, 8, 2);
+  assert.equal(missing.resumed_from, 'stuck');
+  assert.equal(missing.conversation_id, id);
+  const resumed = await pollCost(t, job, 3, 3);
   assert.equal(resumed.resumed_from, 'stuck');
   assert.equal(resumed.conversation_id, id);
-  const settling = await pollCost(t, job, 4, 10, 4);
+  const settling = await pollCost(t, job, 4, 4);
   assert.equal(settling.status, 'running');
   assert.equal(settling.resumed_at, resumed.resumed_at);
 });
 
-test('cost growth does not defer timeout handling on an overdue running poll', async () => {
+test('reported cost does not defer timeout handling on an overdue running poll', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-overdue');
   clock += t.config.maxRunMs + 1;
-  const stored = await pollCost(t, job, 1, 1, 1);
+  const stored = await pollCost(t, job, 1, 1);
   assert.equal(stored.resumed_from, 'timeout');
 });
 
-test('a failed pause-stop check still persists observed cost growth', async () => {
+test('a failed pause-stop check still persists replaced observed cost', async () => {
   let checks = 0;
   const t = await setup((url, request) => {
     if (request.method === 'GET' && new URL(url).pathname.endsWith('/pulls/34')) {
@@ -627,7 +784,7 @@ test('a failed pause-stop check still persists observed cost growth', async () =
   const id = 'conv-paused';
   const job = addRunning(t, 'ai:changes', id, { cost: 8, cost_seen: 0 });
   t.oh.states[id] = 'paused';
-  const stored = await pollCost(t, job, 1, 9, 1);
+  const stored = await pollCost(t, job, 1, 1);
   assert.equal(checks, 1);
   assert.equal(stored.status, 'running');
   assert.equal(stored.resumed_at, undefined);

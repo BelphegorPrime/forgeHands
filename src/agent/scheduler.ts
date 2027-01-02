@@ -186,6 +186,7 @@ export interface SchedulerHost {
   preflight: Pick<TicketPreflight, 'notesOf'>;
   revertKeeper: Pick<RevertKeeper, 'reviewSource'>;
   securityReview: Pick<SecurityReview, 'startSecurityReview'>;
+  reportDocumentationDrift(event: ForgeEvent): Promise<void>;
   waitKeeper: Pick<WaitKeeper, 'filesBlockers'>;
   runHistory: Pick<RunHistory, 'publish'>;
   tracing: Tracing;
@@ -564,7 +565,10 @@ export class Scheduler {
     delete job.waiting_for_run;
     job.status = 'queued';
     await this.host.merger.clearApproval(event);
-    if (kind === 'ci_success') await this.host.securityReview.startSecurityReview(event);
+    if (kind === 'ci_success') {
+      await this.host.securityReview.startSecurityReview(event);
+      await this.host.reportDocumentationDrift(event);
+    }
     return true;
   }
 
@@ -1455,7 +1459,9 @@ export class Scheduler {
       this.host.nudger.nudgeChecks.delete(job.id);
       delete job.tokens_seen;
       delete job.tokens_observed;
-      if (job.cost !== undefined) job.cost_seen = 0;
+      // Reported cost belongs to the conversation that ended, never to its replacement.
+      delete job.cost;
+      delete job.cost_seen;
       this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, created.id, now));
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
       jobSpan.end(attempt.origin ? 'started' : 'recovered_or_internal');
