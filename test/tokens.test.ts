@@ -594,7 +594,7 @@ test('/status.json adds the tokens of the last 7 days per repository and tier, a
   assert.equal(tiers.free.last_30_days.started, 4, 'the runs of 30 days are still counted in the window');
 });
 
-async function pollCost(t, job, observed, total, seen) {
+async function pollCost(t, job, observed, total, seen = undefined) {
   t.oh.usage[job.conversation_id] =
     observed === undefined
       ? {}
@@ -606,11 +606,12 @@ async function pollCost(t, job, observed, total, seen) {
   assert.ok(stored);
   assert.equal(Object.hasOwn(stored, 'cost'), total !== undefined);
   assert.equal(stored.cost, total);
+  assert.equal(Object.hasOwn(stored, 'cost_seen'), seen !== undefined);
   assert.equal(stored.cost_seen, seen);
   return stored;
 }
 
-test('errored retry conversation cost is persisted once across replacement polls', async () => {
+test('errored retry conversation cost is replaced by the replacement conversation read', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-cost-retry');
   t.oh.usage['conv-cost-retry'] = {
@@ -620,18 +621,18 @@ test('errored retry conversation cost is persisted once across replacement polls
   await t.dispatcher.tick();
   assert.equal(job.status, 'queued');
   assert.equal(job.cost, 4);
-  assert.equal(job.cost_seen, 4);
+  assert.equal(job.cost_seen, undefined);
   let store = new JobStore(t.jobs.file);
   await store.load();
   let persisted = store.jobs.get(job.id)!;
   assert.equal(persisted.cost, 4);
-  assert.equal(persisted.cost_seen, 4);
+  assert.equal(persisted.cost_seen, undefined);
 
   clock = job.next_try + 1;
   await t.dispatcher.tick();
   assert.equal(job.status, 'running');
   assert.notEqual(job.conversation_id, 'conv-cost-retry');
-  assert.equal(job.cost, 4);
+  assert.equal(job.cost, 4, 'the previous value remains until the replacement conversation has a qualifying read');
   assert.equal(job.cost_seen, 0);
   store = new JobStore(t.jobs.file);
   await store.load();
@@ -639,22 +640,23 @@ test('errored retry conversation cost is persisted once across replacement polls
   assert.equal(persisted.cost, 4);
   assert.equal(persisted.cost_seen, 0);
 
-  await pollCost(t, job, 1, 5, 1);
-  await pollCost(t, job, 1, 5, 1);
-  await pollCost(t, job, 2, 6, 2);
+  await pollCost(t, job, 1, 1);
+  await pollCost(t, job, 1, 1);
+  await pollCost(t, job, 2, 2);
 });
 
-test('running polls persist explicit zero and only raise the cost high-water mark', async () => {
+test('running polls replace reported cost exactly, persisting lower amounts and zero across reloads', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-cost');
   await t.jobs.persist(clock);
-  await pollCost(t, job, undefined, undefined, undefined);
-  await pollCost(t, job, 0, 0, 0);
-  await pollCost(t, job, 1.25, 1.25, 1.25);
-  await pollCost(t, job, 1.25, 1.25, 1.25);
-  await pollCost(t, job, undefined, 1.25, 1.25);
-  await pollCost(t, job, 1, 1.25, 1.25);
-  await pollCost(t, job, 2, 2, 2);
+  await pollCost(t, job, undefined, undefined);
+  await pollCost(t, job, 0, 0);
+  await pollCost(t, job, 1.25, 1.25);
+  await pollCost(t, job, 1.25, 1.25);
+  await pollCost(t, job, undefined, 1.25);
+  await pollCost(t, job, 1, 1);
+  await pollCost(t, job, 0, 0);
+  await pollCost(t, job, 2, 2);
 });
 
 test('running polls ignore invalid-only costs and persist the one valid cost across reloads', async () => {
@@ -685,41 +687,75 @@ test('running polls ignore invalid-only costs and persist the one valid cost acr
   stored = reloaded.jobs.get(job.id);
   assert.ok(stored);
   assert.equal(stored.cost, 3.75);
-  assert.equal(stored.cost_seen, 3.75);
+  assert.equal(Object.hasOwn(stored, 'cost_seen'), false);
 });
 
-test('legacy jobs use their stored total as the baseline, including zero', async () => {
-  for (const cost of [0, 4]) {
+test('missing and ambiguous cost readings leave stored cost and checkpoint untouched', async () => {
+  const t = await setup();
+  const id = 'conv-unobserved';
+  const job = addRunning(t, 'ai:changes', id, { cost: 4, cost_seen: 2 });
+  await t.jobs.persist(clock);
+
+  await pollCost(t, job, undefined, 4, 2);
+  assert.equal(job.cost, 4);
+  assert.equal(job.cost_seen, 2);
+
+  t.oh.usage[id] = {
+    first: { accumulated_cost: 1.25, accumulated_token_usage: { prompt_tokens: 0 } },
+    second: { accumulated_cost: 2, token_usages: [{ prompt_tokens: 0 }] },
+  };
+  await t.dispatcher.tick();
+  assert.equal(job.cost, 4, 'an ambiguous reading leaves stored cost untouched');
+  assert.equal(job.cost_seen, 2);
+  const reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  const stored = reloaded.jobs.get(job.id);
+  assert.ok(stored);
+  assert.equal(stored.cost, 4);
+  assert.equal(stored.cost_seen, 2);
+
+  await pollCost(t, job, 3, 3);
+});
+
+test('legacy stored cost and optional checkpoint are replaced rather than added to', async () => {
+  const cases = [
+    { stored: { cost: 0 }, observed: 2, expected: 2 },
+    { stored: { cost: 0, cost_seen: 0 }, observed: 0, expected: 0 },
+    { stored: { cost: 4 }, observed: 2, expected: 2 },
+    { stored: { cost: 4, cost_seen: 2 }, observed: 3, expected: 3 },
+    { stored: { cost: 4, cost_seen: 4 }, observed: 4, expected: 4 },
+  ];
+  for (const { stored, observed, expected } of cases) {
     const t = await setup();
-    const job = addRunning(t, 'ai:changes', 'conv-legacy', { cost });
+    const job = addRunning(t, 'ai:changes', 'conv-legacy', stored);
     await t.jobs.persist(clock);
-    await pollCost(t, job, 0, cost, undefined);
-    await pollCost(t, job, cost + 1, cost + 1, cost + 1);
+    await pollCost(t, job, observed, expected);
+    await pollCost(t, job, observed, expected);
   }
 });
 
-test('same-conversation resume persists only growth even on terminal snapshots during settle', async () => {
+test('same-conversation resume replaces cost on polls and during settle', async () => {
   const t = await setup();
   const id = 'conv-resume';
   const job = addRunning(t, 'ai:changes', id, { cost: 8, cost_seen: 2 });
   t.oh.states[id] = 'stuck';
-  const resumed = await pollCost(t, job, 3, 9, 3);
+  const resumed = await pollCost(t, job, 3, 3);
   assert.equal(resumed.resumed_from, 'stuck');
   assert.equal(resumed.conversation_id, id);
-  const settling = await pollCost(t, job, 4, 10, 4);
+  const settling = await pollCost(t, job, 4, 4);
   assert.equal(settling.status, 'running');
   assert.equal(settling.resumed_at, resumed.resumed_at);
 });
 
-test('cost growth does not defer timeout handling on an overdue running poll', async () => {
+test('reported cost does not defer timeout handling on an overdue running poll', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-overdue');
   clock += t.config.maxRunMs + 1;
-  const stored = await pollCost(t, job, 1, 1, 1);
+  const stored = await pollCost(t, job, 1, 1);
   assert.equal(stored.resumed_from, 'timeout');
 });
 
-test('a failed pause-stop check still persists observed cost growth', async () => {
+test('a failed pause-stop check still persists replaced observed cost', async () => {
   let checks = 0;
   const t = await setup((url, request) => {
     if (request.method === 'GET' && new URL(url).pathname.endsWith('/pulls/34')) {
@@ -731,7 +767,7 @@ test('a failed pause-stop check still persists observed cost growth', async () =
   const id = 'conv-paused';
   const job = addRunning(t, 'ai:changes', id, { cost: 8, cost_seen: 0 });
   t.oh.states[id] = 'paused';
-  const stored = await pollCost(t, job, 1, 9, 1);
+  const stored = await pollCost(t, job, 1, 1);
   assert.equal(checks, 1);
   assert.equal(stored.status, 'running');
   assert.equal(stored.resumed_at, undefined);
