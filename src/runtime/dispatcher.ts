@@ -2,6 +2,7 @@ import { BranchRefresher } from '../agent/branch-refresh.ts';
 import {
   branchRefresherPort,
   deliveryCheckPort,
+  documentationDriftPort,
   idleReporterPort,
   nudgerPort,
   revertKeeperPort,
@@ -15,6 +16,7 @@ import {
 } from '../agent/composition.ts';
 import { DeliveryCheck } from '../agent/delivery.ts';
 import { Dispatcher } from '../agent/dispatch.ts';
+import { DocumentationDrift } from '../agent/documentation-drift.ts';
 import { IdleReporter } from '../agent/idle.ts';
 import { Nudger } from '../agent/nudge.ts';
 import { RevertKeeper } from '../agent/revert-keeper.ts';
@@ -32,13 +34,16 @@ import type { JobLedger } from '../store/job-store.ts';
 import type { Tracing } from '../trace.ts';
 import type { DirectConfig, Fetch, Logger } from '../types.ts';
 import { Scope } from './container.ts';
+import { type CheckRegistry, createCheckRegistry } from './extensions.ts';
 import { createStateFiles } from './files.ts';
 import {
   branchRefresherService,
+  checkRegistryService,
   clockService,
   deliveryCheckHost,
   deliveryCheckService,
   directConfig,
+  documentationDriftService,
   fetchService,
   idleReporterService,
   jobLedger,
@@ -65,10 +70,7 @@ import {
 // Registers the dispatcher and the eleven collaborators it used to build with `new`. Their ports read the dispatcher lazily, so the
 // dispatcher can be built after them: the ports are only read once it exists.
 // The grant brokers default to none: until a forge adapter supports grants, a broker-required role is held as unsupported.
-export function registerDispatcher(
-  scope: Scope,
-  grantBrokers: RepositoryGrantBrokers = new Map(),
-): Dispatcher {
+export function registerDispatcher(scope: Scope, grantBrokers: RepositoryGrantBrokers = new Map()): Dispatcher {
   scope.value(repositoryGrantBrokers, grantBrokers);
   let built: Dispatcher | undefined;
   const read = (): Dispatcher => {
@@ -98,6 +100,10 @@ export function registerDispatcher(
   scope.provide(revertKeeperService, () => new RevertKeeper(revertKeeperPort(read)));
   scope.provide(branchRefresherService, () => new BranchRefresher(branchRefresherPort(read)));
   scope.provide(idleReporterService, () => new IdleReporter(idleReporterPort(read)));
+  scope.provide(documentationDriftService, (s) => {
+    const drift = new DocumentationDrift(documentationDriftPort(read, s.resolve(checkRegistryService)));
+    return (event, pins) => drift.report(event, pins);
+  });
   scope.singleton(Dispatcher);
   built = scope.resolve(Dispatcher);
   return built;
@@ -113,6 +119,7 @@ export function createDispatcher(
   notifier?: Notifier,
   tracing?: Tracing,
   grantBrokers: RepositoryGrantBrokers = new Map(),
+  checks: CheckRegistry = createCheckRegistry(),
 ): Dispatcher {
   const scope = new Scope();
   scope.value(directConfig, config);
@@ -120,6 +127,7 @@ export function createDispatcher(
   scope.value(fetchService, send);
   scope.value(loggerService, logger);
   scope.value(clockService, now);
+  scope.value(checkRegistryService, checks);
   // The standalone scope has no file service, so it takes the same helper the application's file service is made from.
   scope.value(stateFilesService, createStateFiles());
   if (notifier) scope.value(notifierService, notifier);

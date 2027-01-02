@@ -129,3 +129,14 @@ test('a built-in check that reads the forge runs through a fake forge only when 
   assert.throws(() => denied.select({ id: 'issue-title', version: 1 }, 'operator'), /did not grant/);
   assert.deepEqual(reads, [7], 'a refused selection never reaches the forge');
 });
+
+test('a check gets the access behind the capabilities it declares, and nothing else a caller passes', async () => {
+  const ports = { 'forge-read': { getPull: () => Promise.reject(new Error('unused')), changedFiles: async () => [] } };
+  const given = async (capabilities: WorkflowCheck['capabilities']) => {
+    const spy = check({ capabilities, run: async (_input, _signal, access) => Object.keys(access) });
+    const registry = new CheckRegistry({ checks: [spy], grantedCapabilities: ['forge-read'] });
+    return registry.run(registry.select({ id: 'fixture-check', version: 1 }, 'operator'), null, ports);
+  };
+  assert.deepEqual(await given(['forge-read']), ['forge-read']);
+  assert.deepEqual(await given([]), []);
+});

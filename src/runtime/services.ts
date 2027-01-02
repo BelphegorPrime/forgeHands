@@ -18,6 +18,7 @@ import { createEnvironmentService, type EnvironmentService } from './environment
 import { createFileService, type FileService, type StateFiles } from './files.ts';
 import { createMigrationService } from './migrations.ts';
 import {
+  checkRegistryService,
   clockService,
   directConfig,
   fetchService,
@@ -226,6 +227,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   scope.value(loggerService, logger);
   scope.value(directConfig, config);
   scope.value(clockService, Date.now);
+  scope.value(checkRegistryService, checkRegistry);
   // The one HTTP client: every call of the application (forges, OpenHands, webhooks, AI endpoints) goes through it.
   scope.value(
     fetchService,

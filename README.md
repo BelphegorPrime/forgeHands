@@ -717,7 +717,7 @@ factory_profiles:
 | `max_concurrent` | How many runs of this repository run at the same time. `MAX_CONCURRENT` and the limits per tier still apply.                                     |
 | `max_rounds` | The lower of this and `MAX_ROUNDS` (or `BOT_FIX_ROUNDS`) applies. The last round still escalates. `CONFLICT_ROUNDS` is not changed. |
 | `security_review` | `true`: every merge by ForgeHands needs an OK of the security review, whatever paths it touches (see below). |
-| `checks`         | Workflow checks (`id` and `version`) from the built-in registry. The registry has no check yet, so any entry stops the start; no run executes one. |
+| `checks` | Workflow checks (`id` and `version`) from the built-in registry. The only one is `documentation-drift`, version 1 (see below). An unknown check or version stops the start. |
 
 A setting that is left out sets no limit. A profile only narrows: it never picks another route, and it never raises a limit.
 
@@ -726,6 +726,8 @@ A setting that is left out sets no limit. A profile only narrows: it never picks
 **A tier that is not allowed.** The ticket stays queued, and the queue shows `tier <name> not allowed by the factory profile`. It waits until the operator changes the profile or the route, so check that the tiers of the planner, review and security review routes are in the list. The idle line, `idle.reasons.profile` in `/status.json` (present only when it is not zero) and the gauge `forgehands_idle_jobs{reason="profile"}` count these jobs, and they count toward the stall alert.
 
 **A required security review.** With `security_review: true` every green commit of a pull request gets the security review, also without a protected path, and ForgeHands merges only when its comment for this commit says OK. The comment must come from a login in `SECURITY_REVIEWERS`. While the review runs, the merge waits. With `CONCERNS`, or without a review of this commit, the pull request goes to a human (refusal reason `factory_security_review`, one comment per head and reason). This also holds for dependency updates and for automatic reverts. It is one more condition: it releases no protected path and no other guard. The start is refused without `SECURITY_REVIEWERS`, without a `sensitive_review` route with its own `forgejo_token_secret`, or when `allowed_tiers` leaves out the tier of that route. A commit that was already reviewed when the setting was switched on has no security review, so its pull request goes to a human or needs a new commit.
+
+**Workflow checks.** `checks: [{ id: documentation-drift, version: 1 }]` switches the [documentation drift report](#documentation-drift-report) on for the repositories of the profile, without `DOCUMENTATION_DRIFT_REPORT`. The checks are part of ForgeHands: a configuration can select one, but not bring or load one. A check gets read access to the forge only, has a time limit (60 seconds here) and blocks nothing; a failure or the time limit is logged and the review goes on. The review job of a green commit stores the version and revision of each check in the ledger when it is admitted. Such a job can wait for a running agent and across a restart. When the check is no longer at that revision by then, it does not run for this commit, and the log says so; the next green commit uses the new one.
 
 **What a run keeps.** Each factory has a `revision`, a SHA-256 of its effective settings and pinned checks. A started run stores the profile, its version, the revision and the iteration limit on its job in the ledger. A restart with a changed profile does not touch a run in flight; the next start uses the new one.
 
@@ -964,7 +966,7 @@ A hand-over has the refusal reason `contract_human` and is one comment per head 
 
 ### Documentation drift report
 
-With `DOCUMENTATION_DRIFT_REPORT=1` (off by default, set by the operator) ForgeHands uses the `documentation` mappings of the contract to point out documents a pull request may have forgotten. It works without `REPO_CONTRACT_GATE`.
+With `DOCUMENTATION_DRIFT_REPORT=1` (off by default, set by the operator), or for the repositories whose [factory profile](#factory-profiles-and-workflow-checks-opt-in) selects the check `documentation-drift`, ForgeHands uses the `documentation` mappings of the contract to point out documents a pull request may have forgotten. It works without `REPO_CONTRACT_GATE`.
 
 ```yaml
 version: 1
@@ -979,6 +981,7 @@ An entry in `path` or `covers` is a file, or a folder with everything below it (
 - **What is reported.** A covered file changed (both names of a rename count) and the document did not, or the document does not exist at this commit. Whether a changed document is correct is not checked.
 - **How.** One comment per commit, without a mention. The ledger remembers it, so a repeated webhook or a restart does not repeat it. Other changes cause no comment.
 - **What it never does.** It starts no agent run, changes no document and does not hold a merge.
+- **Time limit.** The comparison is given up after 60 seconds, which is logged; no comment is written then. With the switch and a profile together there is still one comment.
 
 The mappings of the base branch count, not those in the pull request. An invalid contract, a file list of 1,000 names or more and a failed read are logged and reported nowhere else. A forge without file reads gets no report.
 

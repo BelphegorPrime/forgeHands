@@ -9,6 +9,7 @@ import type { RepositoryGrantBrokers } from '../agent/repository-grant.ts';
 import type { RevertKeeper } from '../agent/revert-keeper.ts';
 import type { AfterRunHost, RunLifecycle } from '../agent/run-lifecycle.ts';
 import type { RunWatcher, RunWatcherHost } from '../agent/run-watcher.ts';
+import type { PinnedCheck } from '../types/factory.ts';
 import type { Scheduler, SchedulerHost } from '../agent/scheduler.ts';
 import type { SecurityReview } from '../agent/security-review.ts';
 import type { BranchCleanup } from '../agent/branch-cleanup.ts';
@@ -17,8 +18,9 @@ import type { WaitKeeper } from '../agent/wait-keeper.ts';
 import type { Notifier } from '../notify/index.ts';
 import type { JobLedger } from '../store/job-store.ts';
 import type { Tracing } from '../trace.ts';
-import type { DirectConfig, Fetch, Job, Logger } from '../types.ts';
+import type { DirectConfig, Fetch, ForgeEvent, Job, Logger } from '../types.ts';
 import { token } from './container.ts';
+import type { CheckRegistry } from './extensions.ts';
 import type { StateFiles } from './files.ts';
 
 export const directConfig = token<DirectConfig>('forgehands.direct-config');
@@ -33,6 +35,9 @@ export const notifierService = token<Notifier>('forgehands.notifier');
 export const tracingService = token<Tracing>('forgehands.tracing');
 // The brokers of the trusted forge instances. The composition root registers an empty map until a forge adapter supports grants.
 export const repositoryGrantBrokers = token<RepositoryGrantBrokers>('forgehands.repository-grant-brokers');
+
+// The built-in workflow checks. The config file selects from the same registry the checks run in.
+export const checkRegistryService = token<CheckRegistry>('forgehands.check-registry');
 
 // The ports the four collaborators of the dispatcher's run and scheduling work take. The composition root (dispatcher.ts) provides them.
 export const schedulerHost = token<SchedulerHost>('forgehands.scheduler-host');
@@ -58,3 +63,6 @@ export const branchCleanupService = token<BranchCleanup>('forgehands.branch-clea
 export const revertKeeperService = token<RevertKeeper>('forgehands.revert-keeper');
 export const branchRefresherService = token<BranchRefresher>('forgehands.branch-refresher');
 export const idleReporterService = token<IdleReporter>('forgehands.idle-reporter');
+export const documentationDriftService = token<(event: ForgeEvent, pins?: PinnedCheck[]) => Promise<void>>(
+  'forgehands.documentation-drift',
+);

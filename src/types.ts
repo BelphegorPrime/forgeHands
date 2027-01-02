@@ -3,7 +3,7 @@ export type Json = any;
 
 import type { HotfixWorkerBinding, ReleasePlanReview, RiskPolicy, ScenarioResult } from './types/contracts.ts';
 import type { ForgeKind } from './types/forge.ts';
-import type { FactoryProfiles } from './types/factory.ts';
+import type { FactoryProfiles, PinnedCheck } from './types/factory.ts';
 
 /** A fetch request. `timeoutMs` bounds each attempt (see utils/resilient-fetch.ts) and replaces a hand-made AbortSignal.timeout. */
 export type FetchInit = RequestInit & { timeoutMs?: number };
@@ -970,6 +970,8 @@ export interface Job {
   escalated_after?: string;
   /** The factory profile the latest run started with (see agent/factory-routes.ts); absent for a repository without one. */
   factory?: { profile: string; version: number; revision: string; max_iterations: number | null };
+  /** The workflow checks of the factory profile, as they were when the review of a green commit was admitted. */
+  checks?: PinnedCheck[];
   /** Label of the fallback route whose profile and tier this run started with, because the tier of its own route was on a quota hold. */
   fell_back?: string;
   /** Sticky marker: a run was successfully started on the fallback route because the base tier was on an active provider hold (not a quota-only hold). Separate from `fell_back` and from the `provider_fallbacks` cap counter; once set it is never cleared by a later start. */

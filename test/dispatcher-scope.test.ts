@@ -7,8 +7,10 @@ import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { Scope } from '#src/runtime/container.js';
 import { registerDispatcher } from '#src/runtime/dispatcher.js';
+import { createCheckRegistry } from '#src/runtime/extensions.js';
 import { createStateFiles } from '#src/runtime/files.js';
 import {
+  checkRegistryService,
   clockService,
   directConfig,
   fetchService,
@@ -34,6 +36,7 @@ test('the scope builds the dispatcher with the services it is given, and disposi
   scope.value(loggerService, quiet);
   scope.value(clockService, () => 1_000_000);
   scope.value(stateFilesService, createStateFiles());
+  scope.value(checkRegistryService, createCheckRegistry());
   const dispatcher = registerDispatcher(scope);
   assert.ok(dispatcher instanceof Dispatcher);
   assert.equal(scope.resolve(Dispatcher), dispatcher, 'the dispatcher is a singleton of its scope');
@@ -69,6 +72,7 @@ test('the dispatcher writes run history through the state files the scope provid
   scope.value(loggerService, quiet);
   scope.value(clockService, () => 1_000_000);
   scope.value(stateFilesService, files);
+  scope.value(checkRegistryService, createCheckRegistry());
   const dispatcher = registerDispatcher(scope);
 
   const run = {

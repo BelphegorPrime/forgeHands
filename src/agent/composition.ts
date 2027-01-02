@@ -11,8 +11,8 @@ import type { SchedulerHost } from './scheduler.ts';
 import type { SecurityReviewHost } from './security-review.ts';
 import type { ForgeEvent } from '../types.ts';
 import type { BranchCleanupHost } from './branch-cleanup.ts';
-import { DocumentationDrift } from './documentation-drift.ts';
-import { livePorts } from './live-ports.ts';
+import type { CheckRegistry } from '../runtime/extensions.ts';
+import type { DocumentationDriftHost } from './documentation-drift.ts';
 import type { TicketCleanupHost } from './ticket-cleanup.ts';
 import type { WaitKeeperHost } from './wait-keeper.ts';
 
@@ -465,8 +465,27 @@ export function runLifecycleHost(read: () => Dispatcher): AfterRunHost {
   };
 }
 
-/** The documentation drift report over the dispatcher as it is at call time. */
-export function documentationDrift(read: () => Dispatcher): (event: ForgeEvent) => Promise<void> {
-  const drift = new DocumentationDrift(livePorts(read(), ['config', 'forge', 'jobs', 'logger', 'now', 'merger'], {}));
-  return (event) => drift.report(event);
+/** The documentation drift report's port over the dispatcher as it is at call time. */
+export function documentationDriftPort(read: () => Dispatcher, checks: CheckRegistry): DocumentationDriftHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get merger() {
+      return read().merger;
+    },
+    checks,
+  };
 }
