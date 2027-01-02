@@ -72,6 +72,9 @@ const repositoryName = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
 const attemptName = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const baseName = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 const titleText = /^[^\x00-\x1f\x7f]{1,200}$/;
+// The title ends up in a commit message and a pull request title, where the forge acts on issue references
+// ("closes #12"), on links to issues and on mentions. A worker could close another ticket or call a person with them.
+const titleReference = /[#!]\d|:\/\/|@[\p{L}\p{N}_]/u;
 const token = /^[\x21-\x7e]{1,512}$/;
 
 /** The branch of one attempt. Its name depends on the attempt, so a repeated event finds the same branch. */
@@ -348,7 +351,7 @@ function checkArtifact(
     artifact.baseSha !== binding.baseSha
   )
     return { status: 'rejected', reason: 'artifact_identity_mismatch' };
-  if (typeof artifact.title !== 'string' || !titleText.test(artifact.title))
+  if (typeof artifact.title !== 'string' || !titleText.test(artifact.title) || titleReference.test(artifact.title))
     return { status: 'rejected', reason: 'title_invalid' };
   if (typeof artifact.patch !== 'string') return { status: 'rejected', reason: 'patch_empty_or_preamble' };
   const digest = createHash('sha256').update(artifact.patch).digest('hex');

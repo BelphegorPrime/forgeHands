@@ -27,4 +27,4 @@ Every result is one of `published`, `already_published`, `dry_run`, `held` (retr
 - No ledger entry and no retry state: a retry needs the same artifact, which the caller must keep. No new model run is needed for a retry.
 - The operator's scope, limits, identity and remote (`DeliveryRemote`, `DeliveryPatchPolicy`) are parameters. Their configuration and validation in `src/config.ts` come with the wiring.
 - The base check is read just before the push. A base that moves between that read and the push is not detected; the window is short and the pull request shows the base anyway.
-- The title comes from the worker. It is checked for length and control characters and used as data only; the pull request body is written by the publisher and holds no worker text.
+- The title comes from the worker. It also becomes the first line of the commit message, where the forge acts on references. So a title is refused (`title_invalid`) when it is too long or has control characters, an issue or pull request reference (`#12`, `!12`), a link or an `@` mention. The pull request body is written by the publisher and holds no worker text.

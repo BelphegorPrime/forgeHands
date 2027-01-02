@@ -462,6 +462,37 @@ test('publisher refuses out-of-scope, unsafe and digest-mismatched artifacts wit
   }
 });
 
+test('publisher refuses a title that refers to another ticket, links somewhere or mentions a person', async () => {
+  const f = fixture();
+  try {
+    const binding = bindingFor(f);
+    const fake = fakeForge(f.remote);
+    const recording = recordingRunner();
+    const { publisher } = publisherFor(f, fake.forge, { git: recording.runner });
+    const patch = workerPatch(f, editA);
+    for (const title of [
+      'Fix the parser, closes #12',
+      'Closes other/repo#12',
+      'Follow up on !12',
+      'Fixes https://forge.test/o/r/issues/12',
+      'Ask @someone to look',
+      'Two\nlines',
+      '',
+    ])
+      assert.deepEqual(
+        await publisher.publish(binding, artifactFor(binding, patch, title)),
+        { status: 'rejected', reason: 'title_invalid' },
+        title,
+      );
+    assert.equal(recording.pushes(), 0);
+    assert.equal(fake.calls.createPull, 0);
+    const plain = artifactFor(binding, patch, 'Fix C# parsing: hold on a stale base!');
+    assert.equal((await publisher.publish(binding, plain)).status, 'published');
+  } finally {
+    cleanup(f);
+  }
+});
+
 test('malicious attributes, filters and hook files in the patch or the base are never executed', async () => {
   const f = fixture();
   try {
