@@ -255,6 +255,9 @@ export class DeliveryCheck {
     // Gitea does not provide the same completeness guarantees; GitLab and Forgejo do, each in its own discussion namespace.
     const forge = this.host.config.forge;
     if (forge !== 'forgejo' && forge !== 'gitlab') return null;
+    // The approval wrote the granted paths into the ticket, so the restarted worker can only repeat paths that are listed by now.
+    const ticket = ticketKey(job.event.repository.full_name, job.event.issue.number);
+    const restarted = this.host.jobs.scopeRequests.get(ticket)?.restartJobId === job.id;
     return detectScopeHandback(
       job,
       this.host.now(),
@@ -262,6 +265,7 @@ export class DeliveryCheck {
       this.host.forge,
       (current) => this.scopeDiscussion(current),
       forge !== 'gitlab',
+      restarted,
     );
   }
 
@@ -276,21 +280,20 @@ export class DeliveryCheck {
     if (this.superseded(job)) return true;
 
     const key = ticketKey(repository.full_name, issue.number);
-    const stored = jobs.scopeRequests.get(key);
-    // A request of the worker that an approval restarted comes after the one extension of this ticket: it is blocked, not a first request again.
-    const spent = stored?.phase === 'extended' && stored.restartJobId === job.id;
-    const prior = stored;
+    const prior = jobs.scopeRequests.get(key);
+    // A ticket is extended once. Whatever the restarted worker asks for after that is for a human, also the same paths again.
+    const afterExtension = prior?.phase === 'extended' && prior.restartJobId === job.id;
     const replay =
       prior &&
-      !spent &&
+      !afterExtension &&
       (prior.jobId === job.id ||
         (prior.paths.length === paths.length && prior.paths.every((path) => paths.includes(path))));
     const needsHuman = prior
-      ? (spent ? true : (prior.phase !== 'blocked' && !replay))
+      ? prior.phase !== 'blocked' && !replay
       : !config.splitLabel || !this.host.isPlannerLabel(config.splitLabel);
     job.scopeHandback = true;
     if (!prior) jobs.scopeRequests.set(key, { jobId: job.id, paths, phase: needsHuman ? 'blocked' : 'pending' });
-    else if (needsHuman) jobs.scopeRequests.set(key, { ...prior, jobId: job.id, phase: 'blocked' });
+    else if (needsHuman) jobs.scopeRequests.set(key, { ...prior, phase: 'blocked' });
 
     try {
       await jobs.persist(this.host.now());

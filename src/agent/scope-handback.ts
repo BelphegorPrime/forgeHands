@@ -83,6 +83,7 @@ export async function detectScopeHandback(
   forge: Pick<Forge, 'listDiscussionPage'>,
   discussionFor: (job: Job) => Promise<Discussion | null>,
   sharedNamespace: boolean,
+  acceptListedPaths = false,
 ): Promise<string[] | null> {
   const login = loginOf(job.scope_launch?.login);
   const conversation = job.conversation_id;
@@ -157,7 +158,8 @@ export async function detectScopeHandback(
 
     if (!report) return null;
     const extended = extendScopeFiles(discussion.issue.body, report);
-    return extended !== null && extended !== discussion.issue.body ? report : null;
+    // Paths the ticket already lists ask for nothing new, except from a worker whose scope was already extended: that one still needs an answer.
+    return extended !== null && (acceptListedPaths || extended !== discussion.issue.body) ? report : null;
   } catch {
     // Incomplete or unauthenticated evidence never changes a delivery decision.
     return null;
