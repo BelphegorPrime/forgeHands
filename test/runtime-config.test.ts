@@ -543,3 +543,74 @@ test('a live edit from .inf to null in the repository-instance bindings beside a
   assert.equal(runtime.config.maxConcurrent, 4);
   for (const line of logs) assert(!line.includes('owner/test'));
 });
+
+const factoryProfilesDoc = (maxConcurrent: number, factoryProfiles?: unknown) =>
+  stringify({
+    version: 1,
+    forge: { allowedRepos: ['owner/test'] },
+    openHands: { apiUrl: 'http://127.0.0.1:9', routes },
+    scheduler: { maxConcurrent },
+    ...(factoryProfiles === undefined ? {} : { factory_profiles: factoryProfiles }),
+  });
+const validFactoryProfiles = {
+  profiles: [
+    {
+      id: 'standard',
+      version: 1,
+      max_budget: 1.5,
+      overridable: ['max_budget'],
+      checks: [],
+    },
+  ],
+  factories: [{ repository: 'owner/test', profile: 'standard', overrides: { max_budget: 0.5 } }],
+};
+
+test('a start with a factory profile that names an unregistered check stops before any service runs', async (t) => {
+  const { file, env } = await fixture(t);
+  await writeFile(
+    file,
+    factoryProfilesDoc(4, {
+      profiles: [{ id: 'standard', version: 1, checks: [{ id: 'not-built-in', version: 1 }] }],
+    }),
+  );
+  assert.throws(() => createForgeHandsServices({ ...env }), /not registered/);
+});
+
+test('a live edit that adds factory_profiles is refused as restart-only and the live setting beside it waits', {
+  timeout: 10000,
+}, async (t) => {
+  const { dir, file, env } = await fixture(t);
+  await writeFile(file, factoryProfilesDoc(4));
+  const runtime = createForgeHandsServices({ ...env });
+  const logs: string[] = [];
+  t.after(runtime.watchConfig((message) => logs.push(message)));
+  const temp = join(dir, 'config.next');
+  await writeFile(temp, factoryProfilesDoc(2, validFactoryProfiles));
+  await rename(temp, file);
+  for (let n = 0; n < 32 && !logs.some((line) => line.includes('restart-only')); n++) await sleep(80);
+  assert.ok(logs.some((line) => line.includes('restart-only')));
+  assert(!logs.some((line) => line.includes('live settings reloaded')));
+  assert.equal(runtime.config.maxConcurrent, 4);
+});
+
+test('a live edit that makes factory_profiles invalid is refused and the previous settings stay', {
+  timeout: 10000,
+}, async (t) => {
+  const { dir, file, env } = await fixture(t);
+  await writeFile(file, factoryProfilesDoc(4, validFactoryProfiles));
+  const runtime = createForgeHandsServices({ ...env });
+  const logs: string[] = [];
+  t.after(runtime.watchConfig((message) => logs.push(message)));
+  const temp = join(dir, 'config.next');
+  await writeFile(
+    temp,
+    factoryProfilesDoc(2, {
+      profiles: [{ id: 'standard', version: 1, checks: [{ id: 'not-built-in', version: 1 }] }],
+    }),
+  );
+  await rename(temp, file);
+  for (let n = 0; n < 32 && !logs.some((line) => line.includes('previous settings remain')); n++) await sleep(80);
+  assert.ok(logs.some((line) => line.includes('previous settings remain')));
+  assert(!logs.some((line) => line.includes('live settings reloaded')));
+  assert.equal(runtime.config.maxConcurrent, 4);
+});
