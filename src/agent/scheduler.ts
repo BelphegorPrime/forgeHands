@@ -1459,7 +1459,9 @@ export class Scheduler {
       this.host.nudger.nudgeChecks.delete(job.id);
       delete job.tokens_seen;
       delete job.tokens_observed;
-      if (job.cost !== undefined) job.cost_seen = 0;
+      // Reported cost belongs to the conversation that ended, never to its replacement.
+      delete job.cost;
+      delete job.cost_seen;
       this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, created.id, now));
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
       jobSpan.end(attempt.origin ? 'started' : 'recovered_or_internal');
