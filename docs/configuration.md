@@ -73,12 +73,13 @@ not YAML. The migration does not copy credential-bearing endpoint URLs.
 ## Opt-in repository-role credentials
 
 The example below is the opt-in syntax for dedicated repository-role
-credentials. ForgeHands reads it from the mounted file only and validates it at
+credentials and the explicit instance binding an enrolled repository needs to
+start. ForgeHands reads both from the mounted file only and validates them at
 start: an invalid mapping stops the start and names the entry and role, never the
 value. An enrolled repository's conversations get only the dedicated credential of
 their role (see [Repository-role credentials](../README.md#repository-role-credentials-opt-in)),
-and a start without one is held. It is restart-only: a saved change to it is
-refused until the next start.
+and a start without one is held. Both maps are restart-only: a saved change to
+either is refused until the next start. Neither has an environment override.
 
 Keys are canonical, lowercase `owner/repo` paths. Each role entry names a
 dedicated uppercase environment binding, never the credential value. Follow
@@ -88,17 +89,37 @@ Credential values always come from the trusted process environment, not YAML.
 
 ```yaml
 version: 1
+repositoryInstances:
+  owner/project: default
+  owner/infra: default
+  owner/brokered: default
 openHands:
   repositoryCredentials:
-    marcel/forgehands:
+    owner/project:
       worker: FORGEHANDS_WORKER_TOKEN
       reviewer: FORGEHANDS_REVIEWER_TOKEN
-    marcel/infra:
+    owner/infra:
       worker: FORGEHANDS_INFRA_WORKER_TOKEN
       managedReviewer: FORGEHANDS_INFRA_MANAGED_REVIEWER_TOKEN
-    marcel/brokered:
+    owner/brokered:
       reviewer: broker-required
 ```
+
+The top-level `repositoryInstances` map is the explicit repository-to-instance
+binding. Its keys are canonical lowercase `owner/repo` names, and its value is
+the instance name. Today the only supported value is exactly `default`: the
+`default` instance is the flat forge settings or a `forges` entry named
+`default`, and its URL and forge kind must match the active forge
+(`forgeAccess.url` and the configured forge). A missing, ambiguous, unknown or
+non-`default` binding, or a `default` instance whose URL or kind does not match,
+holds every start of that repository with a fixed reason phrase, before any
+broker grant or OpenHands request; the logged phrase never contains a credential
+or a binding value. Enrollment in `openHands.repositoryCredentials` does not bind
+the repository to an instance or grant it a start; the `repositoryInstances`
+entry is separate and explicit. The verified bound URL is the one sent as
+`FORGEJO_URL` and used for the enrolled prompt's authenticated clone target.
+Non-default routing is not supported and production repositories should not be
+enrolled yet.
 
 The exact roles are `worker`, `reviewer`, `managedReviewer` and `reader`. The
 `reader` role is the clone and read identity: it is decoded as its own credential
