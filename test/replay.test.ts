@@ -843,11 +843,11 @@ test('a malformed Base line starts no ticket job, and does not change the base o
   );
 });
 
-test('a worker run starts with the stored Base branch in its prompt, and a default-branch ticket names no Base branch', async (t) => {
+test('worker prompts lead to draft pull requests against the stored Base or the default branch', async (t) => {
   const file = join(dir, 'base-checkout.json');
   const { state, world, apply, drain, close } = await harness(file, 'comment');
   t.after(close);
-  world.branches['release/1.0'] = world.branches.main;
+  world.branches['release/1.0'] = world.commit('e');
   world.issues[1].body = 'Fix the page.';
   world.issues[2].body = 'Base: release/1.0\n\nFix the page.';
   await apply({ kind: 'label', number: 1, label: 'ai:ready' });
@@ -856,21 +856,26 @@ test('a worker run starts with the stored Base branch in its prompt, and a defau
   for (let round = 0; round < 4; round += 1) {
     await apply({ kind: 'tick', minutes: 1 });
     await drain();
-    for (const id of Object.keys(world.conversations))
-      if (world.conversations[id] === 'running') world.conversations[id] = 'finished';
+    for (const { id } of world.started) {
+      if (world.conversations[id] !== 'running') continue;
+      world.openWorkerPull(id);
+      world.conversations[id] = 'finished';
+    }
   }
-  const promptFor = (number) =>
-    world.started
-      .map((start) => start.body.initial_message.content[0].text)
-      .find((text) => text.includes(`issue #${number} in`));
-  const onBase = promptFor(2);
-  assert.ok(onBase, 'the run for the ticket with a Base line starts');
-  assert.match(onBase, /Base branch: "release\/1\.0"/);
-  assert.match(onBase, /git checkout -B release\/1\.0 origin\/release\/1\.0/);
-  assert.match(onBase, /open the draft pull request against "release\/1\.0", and never push to "release\/1\.0"/);
-  const onDefault = promptFor(1);
-  assert.ok(onDefault, 'the run for the ticket without a Base line starts');
-  assert.ok(!onDefault.includes('Base branch:'), 'a ticket on the default branch gets no checkout of another branch');
+  for (const [issue, base] of [[1, 'main'], [2, 'release/1.0']]) {
+    const pr = world.pullOf(issue);
+    assert.ok(pr, `the worker for issue #${issue} opened a pull request`);
+    const response = await world.send(`https://forge.example/api/v1/repos/${REPO}/pulls/${pr.number}`, { method: 'GET' });
+    assert.equal(response.status, 200);
+    const pull = await response.json();
+    assert.equal(pull.draft, true);
+    assert.equal(pull.head.ref, `ai/issue-${issue}`);
+    assert.equal(pull.base.ref, base);
+  }
+  const releasePull = world.pullOf(2);
+  await apply({ kind: 'ci', number: 2, outcome: 'success' });
+  const followUp = state.jobs.list().find((job) => job.event.pull_request?.number === releasePull.number);
+  assert.equal(followUp?.base_branch, 'release/1.0');
 });
 
 test('a worker run gets the comments of its ticket in a data block, and a comment from an unapproved login is labelled as such', async (t) => {
