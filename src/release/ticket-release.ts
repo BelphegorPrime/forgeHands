@@ -450,3 +450,16 @@ export async function handleTicketMerge(input: TicketMergeInput): Promise<{ stat
   const result = await executeTicketRelease(decision.plan, input);
   return result.status === 'blocked' ? { status: 'blocked', reason: result.reason } : { status: result.status };
 }
+
+/**
+ * A merge whose repository has no release route (see releaseRouteOf). A release or hotfix label makes it a refusal with the route's
+ * reason, so nothing is written; any other merge is ignored, as it is without a route.
+ */
+export function unroutedTicketMerge(
+  merge: Pick<MergedPullEvent, 'labels'>,
+  labels: TicketLabels,
+  reason: string,
+): { status: string; reason?: string } {
+  const ticket = merge.labels.includes(labels.releaseLabel) || merge.labels.includes(labels.hotfixLabel);
+  return ticket ? { status: 'blocked', reason } : { status: 'ignored', reason: 'no_ticket_label' };
+}

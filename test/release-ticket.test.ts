@@ -4,12 +4,14 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { releaseRouteOf } from '#src/release/instance-routing.js';
 import { TicketJournal } from '#src/release/ticket-journal.js';
 import {
   executeTicketRelease,
   handleTicketMerge,
   prepareTicketRelease,
   ticketForgeOf,
+  unroutedTicketMerge,
 } from '#src/release/ticket-release.js';
 import { JobStore } from '#src/store/jobs.js';
 import { normalizeMergedPull } from '#src/webhook/merged-pull.js';
@@ -430,4 +432,48 @@ test('a release already recorded as released still clears the release-suggested 
   );
   assert.deepEqual(result, { status: 'already_released', tag: 'v1.2.0' });
   assert.deepEqual(state.writes, [['removeLabel', 41, 'release-suggested']]);
+});
+
+test('a release in a repository on the second forge instance writes through that instance and not the default', async (t) => {
+  const defaultState = world();
+  const betaState = world();
+  const jobs = await journalLedger(t);
+  const route = releaseRouteOf(
+    repo,
+    new Map([
+      ['default', fakeForge(defaultState)],
+      ['beta', fakeForge(betaState)],
+    ]),
+    new Map([[repo, 'beta']]),
+  );
+  assert.equal(route.ok, true);
+  const result = await handleTicketMerge(input(betaState, { jobs, forge: route.forge, instance: route.instance }));
+  assert.equal(result.status, 'released');
+  assert.equal(betaState.tags.get('v1.2.0'), sha);
+  assert.deepEqual(defaultState.writes, []);
+  assert.equal(defaultState.tags.has('v1.2.0'), false);
+  // The ledger records the release under the instance that wrote it, so the default instance has no record of the same tag.
+  const journal = new TicketJournal(jobs);
+  assert.equal((await journal.read('beta', repo, 'v1.2.0', sha))?.state, 'released');
+  assert.equal(await journal.read('default', repo, 'v1.2.0', sha), null);
+});
+
+test('a release whose repository has no instance binding is refused and writes through no forge', async (t) => {
+  const defaultState = world();
+  const betaState = world();
+  const jobs = await journalLedger(t);
+  const route = releaseRouteOf(
+    repo,
+    new Map([
+      ['default', fakeForge(defaultState)],
+      ['beta', fakeForge(betaState)],
+    ]),
+    new Map(),
+  );
+  assert.deepEqual(route, { ok: false, reason: 'repository_instance_missing' });
+  const result = unroutedTicketMerge(merge(), labels, route.reason);
+  assert.deepEqual(result, { status: 'blocked', reason: 'repository_instance_missing' });
+  assert.deepEqual(defaultState.writes, []);
+  assert.deepEqual(betaState.writes, []);
+  assert.deepEqual(await new TicketJournal(jobs).waiting('default'), []);
 });

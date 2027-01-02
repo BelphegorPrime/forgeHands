@@ -58,8 +58,9 @@ forges:
 Without `forges:`, the flat `forge` settings and `FORGE_TOKEN` name one server
 called `default`. Each entry is checked when the file is read: an unknown kind,
 a URL with a path, a missing environment variable or a secret shorter than 16
-characters stops the start and names the entry. Routing repositories and
-webhooks to the named servers is not part of this list yet.
+characters stops the start and names the entry. Only the release path routes
+repositories to the named servers, through the `repositoryInstances` map below;
+webhooks and the other forge calls still use the flat `forge` settings.
 
 The [settings mapping](../src/runtime/config-schema.ts) lists all supported
 section fields and their legacy variable names. Duplicate keys, aliases,
@@ -124,8 +125,12 @@ so a release still prepares and reconciles as before. Enrollment in
 `openHands.repositoryCredentials` does not bind the repository to an instance or
 grant it a start; the `repositoryInstances` entry is separate and explicit. The
 verified bound URL is the one sent as `FORGEJO_URL` and used for the enrolled
-prompt's authenticated clone target. Non-default routing is not supported and
-production repositories should not be enrolled yet.
+prompt's authenticated clone target. Non-default routing is not supported for
+enrolled starts and production repositories should not be enrolled yet. The
+release path (tag, release, artifact wait, deployment proposal) does read this
+map and writes through the named server when several are configured; a
+missing, ambiguous or unknown entry there refuses the release and never falls
+back to `default` (see README, Release and hotfix tickets).
 
 The exact roles are `worker`, `reviewer`, `managedReviewer` and `reader`. The
 `reader` role is the clone and read identity: it is decoded as its own credential

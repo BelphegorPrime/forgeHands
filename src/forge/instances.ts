@@ -1,5 +1,5 @@
 import { decodeConfigHttpUrl } from '../config-decoders.ts';
-import type { Forge, ForgeKind } from '../types/forge.ts';
+import type { Forge, ForgeEndpoint, ForgeKind } from '../types/forge.ts';
 import { FORGES } from './index.ts';
 
 /** One forge server as the operator configures it. Secrets are named here, never written here: their values come from the environment. */
@@ -73,9 +73,9 @@ export function parseForgeInstances(raw: unknown, env: NodeJS.ProcessEnv): Forge
  */
 export class ForgeRegistry {
   private readonly forges: Map<string, Forge>;
-  readonly instances: readonly ForgeInstance[];
+  readonly instances: readonly ForgeEndpoint[];
 
-  constructor(instances: readonly ForgeInstance[], make: (instance: ForgeInstance) => Forge) {
+  constructor(instances: readonly ForgeEndpoint[], make: (instance: ForgeEndpoint) => Forge) {
     this.instances = instances;
     this.forges = new Map(instances.map((instance) => [instance.name, make(instance)]));
   }

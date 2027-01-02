@@ -17,11 +17,13 @@ import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import { buildQueue } from '../agent/queue.ts';
 import { isDry } from '../dry.ts';
 import { createConfiguredForge, createForge, createTransport } from '../forge/index.ts';
+import { ForgeRegistry } from '../forge/instances.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
 import { ArtifactWatch } from '../release/artifact-watch.ts';
 import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../release/held-intent.ts';
 import { withHotfixStageEvidence } from '../release/hotfix/stage-evidence.ts';
+import { releaseRouteOf } from '../release/instance-routing.ts';
 import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
 import { publishedReleasePlan } from '../release/plan-generator.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
@@ -29,9 +31,10 @@ import { materializeReleasePlan } from '../release/plan-materialize.ts';
 import { readReleasePlanProposal } from '../release/plan-proposal-store.ts';
 import { parseReleasePlanRequest } from '../release/plan-request.ts';
 import { TicketJournal } from '../release/ticket-journal.ts';
-import { handleTicketMerge, ticketForgeOf } from '../release/ticket-release.ts';
+import { handleTicketMerge, ticketForgeOf, unroutedTicketMerge } from '../release/ticket-release.ts';
 import type { DeliveryStore } from '../store/deliveries.ts';
 import { noTracing } from '../trace.ts';
+import type { ForgeEndpoint } from '../types/forge.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent, isReleasePush } from '../types.ts';
 import { type Decoder, decodeRecord, decodeWith } from '../utils/decoder.ts';
@@ -220,29 +223,49 @@ export function createApp(
   // Only the webhook half of the forge is used here: the signature check and the event normalization.
   const transport = createTransport(config, send);
   const forge = createForge(config, transport);
-  // Release and hotfix tickets write the tag and the release through the same forge token as every other call (docs/decisions.md).
-  const ticketForge = config.releaseTickets ? ticketForgeOf(createConfiguredForge(config, send)) : null;
+  // Release and hotfix tickets write through the forge instance that hosts the repository (releaseRouteOf). Each configured server gets
+  // its own client with its own token; with one server that is the flat forge, as before.
+  const releaseInstances = config.releaseTickets ? releaseEndpointsOf(config) : [];
+  const releaseForges = new ForgeRegistry(releaseInstances, (instance) =>
+    createConfiguredForge(
+      { ...config, forge: instance.kind, forgeAccess: { url: instance.url, token: instance.token } },
+      send,
+    ),
+  );
+  const ticketForges = new Map(
+    releaseInstances.map((instance) => [instance.name, ticketForgeOf(releaseForges.get(instance.name))] as const),
+  );
   // The release ticket state lives in the job ledger; the old `.release-tickets` directory is imported once (docs/UPGRADING.md).
   const ticketJournal = config.releaseTickets
     ? new TicketJournal(dispatcher.jobs, config.dataFile + '.release-tickets')
     : null;
-  // The wait for a release's artifact and its deployment proposal (docs/decisions.md). Only with release tickets and a dispatcher, whose hand-over it uses.
-  const artifactWatch =
+  // The wait for a release's artifact and its deployment proposal (docs/decisions.md): one watch per forge instance, each reading the
+  // waits its own instance wrote. Only with release tickets and a dispatcher, whose hand-over it uses.
+  const artifactWatches =
     config.releaseTickets && ticketJournal && dispatcher
-      ? new ArtifactWatch({
-          journal: ticketJournal,
-          instance: 'default',
-          settingsOf: (repository) => config.releaseRepos.get(repository),
-          forge,
-          forgeUrl: config.forgeAccess?.url,
-          send,
-          dry: (repository) => isDry(config, repository),
-          handover: (repository, number, text, reason) =>
-            dispatcher!.handOverTarget({ repository, number, pullRequest: true }, text, { reason }),
-          logger,
-        })
-      : null;
-  artifactWatch?.start();
+      ? releaseInstances.map(
+          (instance) =>
+            new ArtifactWatch({
+              journal: ticketJournal,
+              instance: instance.name,
+              settingsOf: (repository) => config.releaseRepos.get(repository),
+              forge: releaseForges.get(instance.name),
+              forgeUrl: instance.url,
+              send,
+              dry: (repository) => isDry(config, repository),
+              // The dispatcher's hand-over writes through the flat forge only, so with several servers it is not sent (never to the wrong one).
+              handover: (repository, number, text, reason) => {
+                if (releaseInstances.length !== 1) {
+                  logger.error('release hand-over not written: several forge servers are configured');
+                  return Promise.resolve();
+                }
+                return dispatcher!.handOverTarget({ repository, number, pullRequest: true }, text, { reason });
+              },
+              logger,
+            }),
+        )
+      : [];
+  for (const watch of artifactWatches) watch.start();
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all));
   const readNpmArtifacts =
@@ -349,9 +372,12 @@ export function createApp(
         return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
       }
       // A reason that names a credential of this server is refused: the forge token and the status and control tokens are the ones it knows.
-      const secrets = [config.controlToken, config.statusToken, config.forgeAccess?.token].filter(
-        (value): value is string => typeof value === 'string' && value.length > 0,
-      );
+      const secrets = [
+        config.controlToken,
+        config.statusToken,
+        config.forgeAccess?.token,
+        ...(config.forgeInstances ?? []).map((instance) => instance.token),
+      ].filter((value): value is string => typeof value === 'string' && value.length > 0);
       const body = decodeResolveBody(raw.toString('utf8'), secrets);
       if (!body.ok) return json(res, 400, { error: body.error });
       const outcome = await dispatcher.resolveDecision(body.input, { type: 'control_token' });
@@ -1022,7 +1048,7 @@ export function createApp(
       }
     }
     // A merged pull request with a release or hotfix label is a ticket trigger. Other merges take the ordinary path below, which ignores them.
-    if (config.releaseTickets && ticketForge && ticketJournal && event === 'pull_request') {
+    if (config.releaseTickets && ticketJournal && event === 'pull_request') {
       const merged = normalizeMergedPull(body, config.allowedRepos);
       if (merged) {
         const id = forge.deliveryId(req.headers, raw, event);
@@ -1037,21 +1063,30 @@ export function createApp(
           return json(res, 503, { error: 'delivery_in_progress' });
         }
         try {
-          const outcome = await handleTicketMerge({
-            merge: merged,
-            settings: config.releaseRepos.get(merged.repository),
-            labels: {
-              releaseLabel: config.releaseTickets.releaseLabel,
-              hotfixLabel: config.releaseTickets.hotfixLabel,
-            },
-            releaseAllowedSenders: config.releaseAllowedSenders,
-            allowedSenders: config.allowedSenders,
-            forge: ticketForge,
-            journal: ticketJournal,
-            instance: 'default',
-            dry: isDry(config, merged.repository),
-            logger,
-          });
+          const labels = {
+            releaseLabel: config.releaseTickets.releaseLabel,
+            hotfixLabel: config.releaseTickets.hotfixLabel,
+          };
+          const route = releaseRouteOf(
+            merged.repository,
+            ticketForges,
+            config.repositoryInstanceRouting?.bindings ?? new Map(),
+          );
+          const outcome = route.ok
+            ? await handleTicketMerge({
+                merge: merged,
+                settings: config.releaseRepos.get(merged.repository),
+                labels,
+                releaseAllowedSenders: config.releaseAllowedSenders,
+                allowedSenders: config.allowedSenders,
+                forge: route.forge,
+                journal: ticketJournal,
+                instance: route.instance,
+                dry: isDry(config, merged.repository),
+                logger,
+              })
+            : unroutedTicketMerge(merged, labels, route.reason);
+          if (!route.ok && outcome.status === 'blocked') logger.error('Release ticket refused: ' + route.reason);
           remember();
           await store.mark(key);
           delivered(outcome.status === 'released' || outcome.status === 'already_released' ? 'accepted' : 'ignored');
@@ -1265,6 +1300,15 @@ export function createApp(
       },
     );
   // The release watch's timer ends with the server (index.ts closes the server on SIGTERM and SIGINT).
-  server.on('close', () => artifactWatch?.stop());
+  server.on('close', () => {
+    for (const watch of artifactWatches) watch.stop();
+  });
   return server;
+}
+
+// The forge servers the release path may write through: the trusted file's forges list, or the flat forge settings as the one server `default`.
+function releaseEndpointsOf(config: DirectConfig): ForgeEndpoint[] {
+  if (config.forgeInstances) return [...config.forgeInstances];
+  if (!config.forgeAccess) return [];
+  return [{ name: 'default', kind: config.forge, url: config.forgeAccess.url, token: config.forgeAccess.token }];
 }
