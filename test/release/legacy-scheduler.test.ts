@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { Scheduler, type SchedulerHost } from '#src/agent/scheduler.js';
+import { parseRepositoryCredentials } from '#src/runtime/config/repository-credentials.js';
 import { readLegacySchedulerOptions } from '#src/release/legacy-scheduler.js';
 import { JobStore } from '#src/store/jobs.js';
 import type { DirectConfig, Job } from '#src/types.js';
@@ -186,6 +187,27 @@ test('scheduler keeps a release held, resumes the isolated result after restart,
   assert.equal(files.length, 1);
   const receipt = JSON.parse(await readFile(join(f.directory, files[0]), 'utf8'));
   assert.deepEqual([receipt.repository, receipt.issue, receipt.draft.source], [repo, 42, source]);
+});
+
+test('an enrolled repository without an instance binding still prepares and reconciles its isolated release', async (t) => {
+  const f = await fixture(t);
+  f.host.config.repositoryCredentials = parseRepositoryCredentials(
+    { [repo]: { worker: 'WORKER_TOKEN' } },
+    { WORKER_TOKEN: 'canary-worker-token' },
+    new Map(),
+  );
+  f.host.config.repositoryInstanceRouting = { bindings: new Map(), instances: new Map() };
+  assert.equal(await f.start(), true);
+  assert.equal(f.request.posts, 1);
+  assert.equal(f.job.status, 'queued');
+  assert.equal(f.job.conversation_id, undefined);
+  assert.equal(await f.start(10_000), false);
+  assert.equal(await f.start(21_000), true);
+  assert.equal(f.job.legacyReleasePrepared, true);
+  assert.equal(f.request.posts, 1);
+  assert.equal(f.request.polls, 2);
+  const files = (await readdir(f.directory)).filter((name) => name.startsWith('draft-'));
+  assert.equal(files.length, 1);
 });
 
 test('disabled, paused, pre-cutoff, or removed rows never reach the isolated or ordinary worker', async (t) => {

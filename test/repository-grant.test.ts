@@ -186,25 +186,26 @@ function startBroker(
   return { broker, issued, revoked };
 }
 
+// Per-repository bindings over the configured instances, as the composition root snapshots them.
+const routingSnapshot = (bindings) => ({
+  bindings: new Map(Object.entries(bindings)),
+  instances: new Map([
+    ['default', { url: 'https://forge.example', kind: 'forgejo' }],
+    ['beta', { url: 'https://beta.example', kind: 'forgejo' }],
+  ]),
+});
+const DEFAULT_ROUTING = routingSnapshot({ 'owner/hello': 'default', 'owner/other': 'default' });
+
 // A dispatcher over the shared fixtures with the trusted policy and the given brokers; `logs` collects what the start path logs.
-async function startWith(brokers: RepositoryGrantBrokers, send = fakeApi(), routed = true) {
+async function startWith(brokers: RepositoryGrantBrokers, send = fakeApi(), routing = DEFAULT_ROUTING) {
   const logs: string[] = [];
   const logger = { error: (...parts: unknown[]) => logs.push(parts.join(' ')) };
   const config = loadConfig(env({ ALLOWED_REPOS: 'owner/hello,owner/other' }));
   config.repositoryCredentials = brokerPolicy;
+  config.repositoryInstanceRouting = routing;
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = createDispatcher(
-    config,
-    jobs,
-    send,
-    logger,
-    () => ctx.clock,
-    undefined,
-    undefined,
-    brokers,
-    routed,
-  );
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => ctx.clock, undefined, undefined, brokers);
   return { dispatcher, jobs, logs };
 }
 
@@ -227,15 +228,56 @@ test('an accepted broker grant starts the brokered worker with its credential an
   assert.equal((await ledgerOf(jobs)).includes(CREDENTIAL), false);
 });
 
-test('an enrolled brokered start is held before any broker request while instance routing is off', async () => {
-  const { broker, issued } = startBroker();
-  const { dispatcher, logs } = await startWith(new Map([[GRANT_INSTANCE, broker]]), fakeApi(), false);
-  await dispatcher.enqueue(issueEvent(9));
-  await dispatcher.tick();
-  assert.equal(starts().length, 0);
-  assert.deepEqual(issued, []);
-  assert.ok(logs.some((line) => line.includes('instance routing for enrolled repositories is not available yet')));
-});
+const invalidBindings = [
+  {
+    name: 'missing',
+    routing: routingSnapshot({ 'owner/other': 'default' }),
+    reason: 'repository instance binding is missing',
+    forbidden: [],
+  },
+  {
+    name: 'ambiguous',
+    routing: routingSnapshot({ 'owner/hello': null }),
+    reason: 'repository instance binding is ambiguous',
+    forbidden: [],
+  },
+  {
+    name: 'unknown',
+    routing: routingSnapshot({ 'owner/hello': 'ghost-instance' }),
+    reason: 'repository instance binding is unknown',
+    forbidden: ['ghost-instance'],
+  },
+  {
+    name: 'configured non-default',
+    routing: routingSnapshot({ 'owner/hello': 'beta' }),
+    reason: 'repository instance binding is not default',
+    forbidden: ['beta', 'https://beta.example'],
+  },
+];
+
+for (const [index, scenario] of invalidBindings.entries()) {
+  test(`an enrolled brokered start is held with a ${scenario.name} repository instance binding before any broker or OpenHands request`, async () => {
+    const { broker, issued, revoked } = startBroker();
+    const { dispatcher, jobs, logs } = await startWith(
+      new Map([[GRANT_INSTANCE, broker]]),
+      fakeApi(),
+      scenario.routing,
+    );
+    await dispatcher.enqueue(issueEvent(20 + index), { wake: false });
+    await dispatcher.tick();
+    assert.equal(starts().length, 0);
+    assert.deepEqual(issued, []);
+    assert.deepEqual(revoked, []);
+    assert.ok(jobs.list(true).some((job) => job.status === 'queued'));
+    const line = logs.find((entry) =>
+      entry.includes('start held, repository credentials: ' + scenario.reason),
+    );
+    assert.ok(line, 'logs the fixed reason: ' + scenario.reason);
+    for (const forbidden of scenario.forbidden)
+      assert.ok(!line.includes(forbidden) && !logs.join('\n').includes(forbidden));
+    assert.ok(!logs.join('\n').includes(CREDENTIAL));
+  });
+}
 
 test('a brokered role with no broker for its instance is held before any request and no broker is asked', async () => {
   const { dispatcher, logs } = await startWith(new Map());
