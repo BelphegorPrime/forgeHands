@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## Logical factories are budget groups, not tenants (2027-01-02, #1619)
+
+An opt-in list groups repositories into factories with their own limits for parallel runs and starts per hour, within the global limits. A run counts against the factory it started in. Job keys stay as they are, and users and their rights are not separated. See [the ADR](adr/logical-factories.md).
+
 ## Workflows are defined in the trusted config file, and nothing runs them yet (2027-01-02, #177)
 
 An opt-in `workflows` section describes stages of existing routes and built-in checks. It is validated and compiled at the start and cannot set CI, merge, hold, reviewer or quota policy. An executor needs the open questions at the end of the ADR decided first. See [the ADR](adr/workflow-schema.md).

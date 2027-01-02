@@ -39,6 +39,8 @@ function holdText(hold: ReturnType<QueueHost['scheduler']['holdOf']>): string | 
       return 'disk';
     case 'concurrency':
       switch (hold.scope) {
+        case 'factory':
+          return 'factory ' + hold.factory + ' concurrency limit';
         case 'tier':
           return 'tier limit (' + hold.tier + ')';
         case 'repository':
@@ -51,7 +53,7 @@ function holdText(hold: ReturnType<QueueHost['scheduler']['holdOf']>): string | 
     case 'quota':
       return 'quota (' + hold.tier + ')';
     case 'hourly':
-      return 'hourly limit';
+      return hold.scope === 'factory' ? 'factory ' + hold.factory + ' starts per hour limit' : 'hourly limit';
     default:
       return null;
   }

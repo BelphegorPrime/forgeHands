@@ -10,6 +10,7 @@ import type {
   ResolvedFactory,
 } from '../../types/factory.ts';
 import type { CheckRegistry } from '../extensions.ts';
+import { parseLogicalFactories } from './logical-factories.ts';
 import { positiveInt, REPO } from './primitives.ts';
 
 // Operator-owned factory profiles (epic #1607, #1618). They come from the trusted config file only, never from a repository, and a profile
@@ -218,7 +219,7 @@ function resolveFactory(entry: unknown, profiles: ReadonlyMap<string, FactoryPro
 export function parseFactoryProfiles(raw: unknown, checks: CheckRegistry): FactoryProfiles | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw)) throw new Error('factory_profiles must be a mapping with profiles and factories lists');
-  onlyKeys(raw, ['profiles', 'factories'], 'factory_profiles');
+  onlyKeys(raw, ['profiles', 'factories', 'logical_factories'], 'factory_profiles');
   const profiles = new Map<string, FactoryProfile>();
   for (const entry of listOf(raw.profiles, 'factory_profiles.profiles')) {
     const profile = parseProfile(entry, checks);
@@ -233,7 +234,8 @@ export function parseFactoryProfiles(raw: unknown, checks: CheckRegistry): Facto
       throw new Error('factory ' + factory.repository + ' is assigned more than once');
     factories.push(factory);
   }
-  return { profiles: [...profiles.values()], factories };
+  const logicalFactories = parseLogicalFactories(raw.logical_factories);
+  return { profiles: [...profiles.values()], factories, logicalFactories };
 }
 
 /** The factory of a repository, or undefined when the operator assigned it none (the legacy settings apply). */

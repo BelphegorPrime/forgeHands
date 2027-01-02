@@ -1404,6 +1404,19 @@ components:
             max_concurrent: { type: number }
             max_rounds: { type: number }
             max_runs_per_hour: { type: number }
+            logical_factories:
+              type: array
+              description: Present only when the trusted config file defines logical factories. Each one's budget and use now; a run counts against the factory it started under.
+              items:
+                type: object
+                required: [id, repositories, max_concurrent, max_starts_per_hour, running, started_last_hour]
+                properties:
+                  id: { type: string, examples: [alpha] }
+                  repositories: { type: array, items: { type: string } }
+                  max_concurrent: { type: [integer, "null"], minimum: 1 }
+                  max_starts_per_hour: { type: [integer, "null"], minimum: 1 }
+                  running: { type: integer, minimum: 0 }
+                  started_last_hour: { type: integer, minimum: 0 }
         clone_breaker: &statusBreaker { $ref: "#/components/schemas/CloneBreakerStatus" }
         provider_breakers: &statusProviderBreakers
           type: object

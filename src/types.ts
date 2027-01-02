@@ -979,6 +979,8 @@ export interface Job {
   escalated_after?: string;
   /** The factory profile the latest run started with (see agent/factory-routes.ts); absent for a repository without one. */
   factory?: { profile: string; version: number; revision: string; max_iterations: number | null };
+  /** The logical factory the run started under (runtime/config/logical-factories.ts); absent for the default factory and for ledgers from before it. */
+  logical_factory?: string;
   /** The workflow checks of the factory profile, as they were when the review of a green commit was admitted. */
   checks?: PinnedCheck[];
   /** Label of the fallback route whose profile and tier this run started with, because the tier of its own route was on a quota hold. */

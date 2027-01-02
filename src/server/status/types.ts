@@ -153,12 +153,28 @@ export interface RiskAssessment {
   missing_evidence: string[];
 }
 
+export interface LogicalFactoryStatus {
+  id: string;
+  repositories: string[];
+  max_concurrent: number | null;
+  max_starts_per_hour: number | null;
+  running: number;
+  started_last_hour: number;
+}
+
 export interface Status {
   npm_artifacts?: NpmArtifactStatus;
   generated: string;
   // The decision inbox (DECISION_INBOX=1): the pending count, the oldest pending age and the first page of pending items; empty while it is off.
   decision_inbox: DecisionInboxSnapshot;
-  limits: { running: number; max_concurrent: number; max_rounds: number; max_runs_per_hour: number };
+  limits: {
+    running: number;
+    max_concurrent: number;
+    max_rounds: number;
+    max_runs_per_hour: number;
+    // Each logical factory (epic #1607) with its budget and use now; absent unless the config file defines one.
+    logical_factories?: LogicalFactoryStatus[];
+  };
   // The durable clone breaker at this request (see agent/clone-breaker.ts): open holds every new start, half_open admits one trial.
   clone_breaker: CloneBreakerStatus;
   provider_breakers: Record<string, CloneBreakerStatus>;

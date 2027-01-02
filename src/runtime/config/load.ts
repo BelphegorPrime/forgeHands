@@ -8,6 +8,7 @@ import type { FactoryProfiles } from '../../types/factory.ts';
 import type { CheckRegistry } from '../extensions.ts';
 import { assertFactoryReviews } from './factory-profiles.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
+import { assertLogicalFactories } from './logical-factories.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
 import { statusCookieSecureOf, statusPublicOf } from './operations.ts';
@@ -279,6 +280,12 @@ export function loadConfig(
     epicReviewerMetadataToken,
   });
   if (trusted.factoryProfiles) assertFactoryReviews(trusted.factoryProfiles, parsed);
+  if (trusted.factoryProfiles)
+    assertLogicalFactories(trusted.factoryProfiles.logicalFactories, {
+      allowedRepos: parsed.allowedRepos,
+      maxConcurrent: parsed.maxConcurrent,
+      maxRunsPerHour: parsed.maxRunsPerHour,
+    });
   // A definition that names a missing route, or a route that is not a work route, stops the start here, so it can never reach a run.
   const workflows = trusted.workflows
     ? parseWorkflows(trusted.workflows.raw, { routes: parsed.routes, allowedRepos, checks: trusted.workflows.checks })
