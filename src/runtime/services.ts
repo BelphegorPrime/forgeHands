@@ -91,7 +91,13 @@ function configFromFile(
   }
   return {
     settings: effective,
-    trusted: { repositoryCredentials: file.repositoryCredentials, forgeInstances, factoryProfiles },
+    trusted: {
+      repositoryCredentials: file.repositoryCredentials,
+      forgeInstances,
+      factoryProfiles,
+      // The definitions are checked against the routes of the start in loadConfig; the registry is the one the checks are selected from.
+      workflows: file.workflows === undefined ? undefined : { raw: file.workflows, checks: checkRegistry },
+    },
     repositoryInstances: file.repositoryInstances,
     repositoryInstanceRouting,
   };
@@ -134,6 +140,9 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
         // keeps the revision it started with on its job.
         if (JSON.stringify(trusted.factoryProfiles) !== JSON.stringify(file.trusted.factoryProfiles))
           changed.push('factory_profiles');
+        // Workflow definitions are restart-only for the same reason: they are read once, and a run keeps the revision it started with.
+        if (JSON.stringify(trusted.workflows?.raw) !== JSON.stringify(file.trusted.workflows?.raw))
+          changed.push('workflows');
         // The repository-to-instance bindings are read once at startup, so any change to the raw map waits for a restart; no key or
         // value from it is ever included in the log.
         if (!isDeepStrictEqual(repositoryInstances, file.repositoryInstances)) changed.push('repositoryInstances');
