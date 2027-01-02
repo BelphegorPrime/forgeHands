@@ -136,3 +136,39 @@ test('an unregistered or wrong-version check in a profile stops the parse, and a
   );
   assert.equal(parseFactoryProfiles(undefined, registry()), undefined);
 });
+
+test('a profile or factory that carries code, secrets, env values or an inheritance link is refused, so a template imports nothing', () => {
+  const r = registry();
+  for (const extra of [{ command: 'sh' }, { env: { TOKEN: 'x' } }, { extends: 'other' }, { secret: 'FORGE_TOKEN' }]) {
+    assert.throws(() => parseFactoryProfiles({ profiles: [{ ...profile, ...extra }] }, r), /unsupported setting/);
+  }
+  assert.throws(
+    () =>
+      parseFactoryProfiles(
+        { profiles: [profile], factories: [{ repository: 'a/b', profile: 'standard', env: {} }] },
+        r,
+      ),
+    /unsupported setting: env/,
+  );
+  assert.throws(
+    () =>
+      parseFactoryProfiles(
+        { profiles: [{ ...profile, checks: [{ id: 'fixture-check', version: 1, source: 'repository' }] }] },
+        r,
+      ),
+    /unsupported setting: source/,
+  );
+});
+
+test('a factory revision changes when its override changes', () => {
+  const r = registry();
+  const plain = parseFactoryProfiles(
+    { profiles: [profile], factories: [{ repository: 'a/b', profile: 'standard' }] },
+    r,
+  );
+  const tighter = parseFactoryProfiles(
+    { profiles: [profile], factories: [{ repository: 'a/b', profile: 'standard', overrides: { max_budget: 0.5 } }] },
+    r,
+  );
+  assert.notEqual(factoryOf(plain, 'a/b')?.revision, factoryOf(tighter, 'a/b')?.revision);
+});
