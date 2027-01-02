@@ -4,6 +4,7 @@ import type { ForgeKind } from '../../types/forge.ts';
 import type { Config, Logger } from '../../types.ts';
 import { parseDirectConfig } from './direct.ts';
 import type { FactoryProfiles } from '../../types/factory.ts';
+import { assertFactoryReviews } from './factory-profiles.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
@@ -258,6 +259,7 @@ export function loadConfig(
     epicReviewers,
     epicReviewerMetadataToken,
   });
+  if (trusted.factoryProfiles) assertFactoryReviews(trusted.factoryProfiles, parsed);
   const direct = trusted.factoryProfiles ? { ...parsed, factoryProfiles: trusted.factoryProfiles } : parsed;
   // Absent unless the trusted file sets it: the policy is restart-only and no environment variable can enable it.
   if (trusted.repositoryCredentials === undefined) return direct;

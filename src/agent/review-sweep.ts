@@ -8,7 +8,7 @@ import { redact } from '../utils/redact.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
 import { agentBranch, isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import type { OrphanConflictOutcome } from './branch-refresh.ts';
-import { routeWithin } from './factory-routes.ts';
+import { roundsWithin, routeWithin } from './factory-routes.ts';
 import { quoteOf } from './handback.ts';
 import type { EpicSweepHooks } from './epic-sweep.ts';
 import { sweepEpics } from './epic-sweep.ts';
@@ -890,7 +890,8 @@ export class ReviewSweep {
     if (this.activeOn(repository, pr.number, issueKey)) return null;
     const verdict = await this.merger.reviewOf(repository, pr.number, sha);
     const decided = !verdict.ok && !!verdict.reason && verdict.reason !== 'none';
-    if (decided && this.hooks.rounds(event) >= this.config.maxRounds) return 'stuck_rounds';
+    if (decided && this.hooks.rounds(event) >= roundsWithin(this.config, repository, this.config.maxRounds))
+      return 'stuck_rounds';
     if (this.conflicts(pr)) return 'stuck_conflict';
     return decided && (verdict.reason === 'not_ok' || verdict.reason === 'changes_requested') ? 'stuck_verdict' : null;
   }
@@ -910,7 +911,7 @@ export class ReviewSweep {
           ' are used up (' +
           rounds +
           '/' +
-          this.config.maxRounds +
+          roundsWithin(this.config, repository, this.config.maxRounds) +
           ') and commit ' +
           short +
           ' has a review that does not approve it'

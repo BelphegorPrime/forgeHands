@@ -3,6 +3,7 @@ import { behindBlocked, blockedTickets, stalledTickets } from '../../agent/stuck
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
+import { roundsWithin } from '../../agent/factory-routes.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../../utils/keys.ts';
 import { addTokens, TOKEN_FIELDS } from '../../utils/usage.ts';
 import { forgeItemUrl, issueLinksIn } from '../forge-links.ts';
@@ -469,6 +470,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
     .map((entry) => {
       entry.runs.sort((a, b) => b.created - a.created);
       const rounds = entry.fixRounds;
+      const maxRounds = roundsWithin(config, repositoryOfKey(entry.key), config.maxRounds);
       const conflictRounds = entry.conflictRounds;
       const pr = entry.runs.find((run) => run.pr)?.pr || null;
       const issueNumber = issueOfKey(entry.key);
@@ -490,14 +492,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
             : epicPending
               ? 'epic review pending'
               : (holdState(config, jobs, entry.key, pr) ??
-                stateOf(
-                  entry.runs,
-                  config.maxRounds,
-                  rounds,
-                  config.conflictRounds,
-                  conflictRounds,
-                  workspace?.hold ?? null,
-                ));
+                stateOf(entry.runs, maxRounds, rounds, config.conflictRounds, conflictRounds, workspace?.hold ?? null));
       // A ticket that waits (for a dependency or for the files of an older ticket) behind a blocked pull request says so, instead of only "waiting".
       const state =
         chain.length && base.startsWith('waiting for')
@@ -518,6 +513,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
         pr,
         pr_url: entry.prUrl || (pr ? forgeItemUrl(config, repositoryOfKey(entry.key), 'pr', pr) : null),
         rounds,
+        ...(maxRounds < config.maxRounds ? { max_rounds: maxRounds } : {}),
         state,
         state_links: issueLinksIn(config, repositoryOfKey(entry.key), state),
         blocked_by_stuck: chain,

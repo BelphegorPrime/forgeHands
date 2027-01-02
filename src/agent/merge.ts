@@ -16,6 +16,7 @@ import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { contractGate, touchesContract } from './contract-gate.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
+import { requiresSecurityReview } from './factory-routes.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
 import { mergeDecisionAudit } from './merge-audit.ts';
 import {
@@ -453,6 +454,10 @@ export class Merger {
         const refused = await this.contractRefusal(repository, number, sha, contractBase, changed, policy, current);
         if (refused) return refused;
       }
+      if (requiresSecurityReview(this.config, repository)) {
+        const refused = await this.factoryRefusal(repository, number, sha, current);
+        if (refused) return refused;
+      }
       if (twoKeys && !revert) {
         if (this.config.twoKeysDailyLimit && this.twoKeysToday(repository) >= this.config.twoKeysDailyLimit) {
           const limit = 'daily limit of ' + this.config.twoKeysDailyLimit + ' merges through two keys reached';
@@ -856,6 +861,40 @@ export class Merger {
         sha.slice(0, 8) +
         '.',
     );
+  }
+
+  // The refusal of a factory profile with `security_review`, or null when a trusted reviewer said OK to this very commit. It runs after every
+  // operator guard and only ever refuses. What cannot be read counts as missing, and a hand-over is written once per head and reason.
+  private async factoryRefusal(repository: string, number: number, sha: string, pr: Json): Promise<string | null> {
+    // Without SECURITY_REVIEWERS anyone could have written the comment, the worker included, so it proves nothing here.
+    const verdict = this.config.securityReviewers?.size
+      ? await this.securityReview(repository, number, sha).catch(() => null)
+      : null;
+    if (verdict === 'OK') return null;
+    if (verdict === null && this.securityPending(repository, number, sha)) return 'awaiting_security_review';
+    const why =
+      verdict === 'CONCERNS'
+        ? 'the security review of this commit has CONCERNS'
+        : 'there is no trusted security review of this commit';
+    const key = prKey(repository, number) + '|factory|' + sha + '|' + why;
+    if (!this.riskRemarked.has(key)) {
+      this.riskRemarked.add(key);
+      await this.remark(
+        repository,
+        number,
+        'approved and green, but not merged automatically: the factory profile of this repository requires a security review that says OK, and ' +
+          why +
+          ' (' +
+          sha.slice(0, 8) +
+          ').',
+        true,
+      );
+      tellHuman(this, 'handover', pullTarget(repository, number, pr?.html_url), {
+        title: pr?.title,
+        reason: 'the factory profile requires a security review that says OK',
+      });
+    }
+    return metrics.refused('factory_security_review');
   }
 
   // The refusal of the repository contract for this head, or null when it asks for nothing more. A hand-over is written once per head and set of

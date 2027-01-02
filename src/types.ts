@@ -622,6 +622,8 @@ export interface ForgeEvent extends BaseEvent {
   review?: { reviewer: string | null; human?: boolean; id?: string; commit?: string };
   /** The changed files that match the deny list of the merge policy (security review runs only). */
   protected_files?: string[];
+  /** The factory profile of the repository requires this security review for the merge (security review runs only). */
+  security_required?: boolean;
   /** A comment of HUMAN_LOGIN that started this run again (COMMENT_RESTARTS): the comment's id and its author. */
   comment?: { id: string; login: string | null; review_epic?: true };
   /** A body edit asks for a second review of a head that already has one: the review gets its own job key and clone directory. */

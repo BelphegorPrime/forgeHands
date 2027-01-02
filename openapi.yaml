@@ -1711,6 +1711,7 @@ components:
         pr: { type: [number, "null"] }
         pr_url: { type: [string, "null"] }
         rounds: { type: number }
+        max_rounds: { type: number }
         state: { type: string }
         state_links: { type: object, additionalProperties: { type: string } }
         blocked_by_stuck: { type: array, items: { type: number } }

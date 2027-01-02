@@ -243,7 +243,7 @@ export function renderStatus(status: Status): string {
     '</td><td>' +
     issue.rounds +
     '/' +
-    status.limits.max_rounds +
+    (issue.max_rounds ?? status.limits.max_rounds) +
     '</td><td>' +
     escape(issue.runs.map((run) => run.label + ':' + run.status).join(', ')) +
     '</td></tr>';

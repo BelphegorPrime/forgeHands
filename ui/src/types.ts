@@ -110,6 +110,7 @@ export interface Issue {
   pr: number | null;
   pr_url: string | null;
   rounds: number;
+  max_rounds?: number;
   state: string;
   /** The '#n' numbers of the state line mapped to their issue addresses (same repository). */
   state_links?: Record<string, string>;

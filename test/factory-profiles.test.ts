@@ -210,6 +210,34 @@ test('a profile that leaves a limit out sets none, and the order of its tiers do
       ),
       'a/b',
     );
-  assert.deepEqual(of({})?.limits, { allowedTiers: null, maxIterations: null, maxBudget: null, maxConcurrent: null });
+  assert.deepEqual(of({})?.limits, {
+    allowedTiers: null,
+    maxIterations: null,
+    maxBudget: null,
+    maxConcurrent: null,
+    maxRounds: null,
+    securityReview: false,
+  });
   assert.equal(of({ allowed_tiers: ['free', 'cheap'] })?.revision, of({ allowed_tiers: ['cheap', 'free'] })?.revision);
+});
+
+test('max_rounds may only be lowered and security_review may only be switched on by a repository', () => {
+  const limits = (profile: Record<string, unknown>, overrides: Record<string, unknown>) =>
+    factoryOf(
+      parseFactoryProfiles(
+        {
+          profiles: [{ id: 'p', version: 1, overridable: ['max_rounds', 'security_review'], ...profile }],
+          factories: [{ repository: 'a/b', profile: 'p', overrides }],
+        },
+        registry(),
+      ),
+      'a/b',
+    )?.limits;
+  assert.equal(limits({ max_rounds: 3 }, { max_rounds: 1 })?.maxRounds, 1);
+  assert.throws(() => limits({ max_rounds: 2 }, { max_rounds: 3 }), /may not raise max_rounds above the profile/);
+  assert.throws(() => limits({ max_rounds: 0 }, {}), /max_rounds/);
+  assert.equal(limits({}, { security_review: true })?.securityReview, true);
+  assert.equal(limits({ security_review: true }, {})?.securityReview, true);
+  assert.throws(() => limits({ security_review: true }, { security_review: false }), /may not switch off/);
+  assert.throws(() => limits({ security_review: 'yes' }, {}), /must be true or false/);
 });
