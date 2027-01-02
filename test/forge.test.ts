@@ -353,7 +353,7 @@ test('Forgejo listTags rejects when a later page fails instead of returning the 
 
 // A wire of real Response objects: the transport parses them exactly as it parses the forge's.
 const commitId = (n) => n.toString(16).padStart(40, '0');
-const commitRows = (entries) => entries.map(([n, message]) => ({ id: commitId(n), commit: { message } }));
+const commitRows = (entries) => entries.map(([n, message]) => ({ sha: commitId(n), commit: { message } }));
 const commitsWire = (pages, sent) => async (url) => {
   const { pathname, searchParams } = new URL(url);
   sent.push(pathname + '?' + searchParams);
@@ -400,8 +400,8 @@ test('Forgejo pullCommitSubjects reads on through short pages until an empty ter
   const sent = [];
   const forge = commitsForge(
     {
-      1: { rows: commitRows([[1, 'a: one']]), next: true },
-      2: { rows: commitRows([[2, 'b: two']]), next: true },
+      1: { rows: commitRows([[1, 'a: one']]) },
+      2: { rows: commitRows([[2, 'b: two']]) },
       3: { rows: [] },
     },
     sent,
@@ -410,7 +410,7 @@ test('Forgejo pullCommitSubjects reads on through short pages until an empty ter
   assert.equal(sent.length, 3);
 });
 
-test('Forgejo pullCommitSubjects rejects a duplicate commit id', async () => {
+test('Forgejo pullCommitSubjects rejects a duplicate commit sha', async () => {
   const sent = [];
   const forge = commitsForge(
     {
@@ -419,15 +419,15 @@ test('Forgejo pullCommitSubjects rejects a duplicate commit id', async () => {
     },
     sent,
   );
-  await assert.rejects(forge.pullCommitSubjects(repo, 7), /a commit id repeats/);
+  await assert.rejects(forge.pullCommitSubjects(repo, 7), /a commit sha repeats/);
 });
 
-test('Forgejo pullCommitSubjects rejects a malformed commit id and a missing message', async () => {
+test('Forgejo pullCommitSubjects rejects a malformed commit sha and a missing message', async () => {
   const sent = [];
-  const badId = commitsForge({ 1: { rows: [{ id: 'short', commit: { message: 'a: one' } }], total: '1' } }, sent);
-  await assert.rejects(badId.pullCommitSubjects(repo, 7), /malformed id/);
+  const badSha = commitsForge({ 1: { rows: [{ sha: 'short', commit: { message: 'a: one' } }], total: '1' } }, sent);
+  await assert.rejects(badSha.pullCommitSubjects(repo, 7), /malformed sha/);
   const sent2 = [];
-  const noMessage = commitsForge({ 1: { rows: [{ id: commitId(1), commit: {} }], total: '1' } }, sent2);
+  const noMessage = commitsForge({ 1: { rows: [{ sha: commitId(1), commit: {} }], total: '1' } }, sent2);
   await assert.rejects(noMessage.pullCommitSubjects(repo, 7), /no message/);
 });
 

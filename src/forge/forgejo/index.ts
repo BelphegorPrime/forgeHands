@@ -321,8 +321,8 @@ export class ForgejoForge implements Forge {
   async setPullTitle(repository: string, number: number, title: string): Promise<void> {
     await this.call(repository, 'PATCH', '/pulls/' + number, { title });
   }
-  // The commit subjects of a pull request (release pre-flight evidence). The list must be complete or throw: a short page ends the read
-  // only when the forge's total says so, and a next-page marker there means the pages and the total contradict each other.
+  // The commit subjects of a pull request (release pre-flight evidence). The list must be complete or throw: the read ends only at the
+  // forge's total or at an empty page, and a next-page marker at the total means the pages and the total contradict each other.
   async pullCommitSubjects(repository: string, number: number): Promise<string[]> {
     const subjects: string[] = [];
     const seen = new Set<string>();
@@ -343,12 +343,12 @@ export class ForgejoForge implements Forge {
       if (read.next && total !== null && subjects.length + rows.length >= total)
         throw new Error('GET /pulls/' + number + '/commits: the next-page link contradicts the total count');
       for (const row of rows) {
-        if (row === null || typeof row !== 'object' || Array.isArray(row) || typeof row.id !== 'string')
-          throw new Error('GET /pulls/' + number + '/commits: a commit row carries no id');
-        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.id))
-          throw new Error('GET /pulls/' + number + '/commits: a commit row has a malformed id');
-        if (seen.has(row.id)) throw new Error('GET /pulls/' + number + '/commits: a commit id repeats');
-        seen.add(row.id);
+        if (row === null || typeof row !== 'object' || Array.isArray(row) || typeof row.sha !== 'string')
+          throw new Error('GET /pulls/' + number + '/commits: a commit row carries no sha');
+        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.sha))
+          throw new Error('GET /pulls/' + number + '/commits: a commit row has a malformed sha');
+        if (seen.has(row.sha)) throw new Error('GET /pulls/' + number + '/commits: a commit sha repeats');
+        seen.add(row.sha);
         const commit = row.commit;
         if (commit === null || typeof commit !== 'object' || Array.isArray(commit) || typeof commit.message !== 'string')
           throw new Error('GET /pulls/' + number + '/commits: a commit row has no message');
@@ -362,9 +362,8 @@ export class ForgejoForge implements Forge {
       // An empty page that promises more is a forged or broken list, never a terminal one.
       if (rows.length === 0 && read.next)
         throw new Error('GET /pulls/' + number + '/commits: an empty page still promises more');
-      // Without a total an empty page is the terminal one; a page below the limit without a next marker ends the read too.
+      // Without a total only an empty page ends the read: a short page may still be followed by more.
       if (total === null && rows.length === 0) return subjects;
-      if (total === null && rows.length < 50 && !read.next) return subjects;
     }
     throw new Error('GET /pulls/' + number + '/commits: the pages ran out before the list was complete');
   }
