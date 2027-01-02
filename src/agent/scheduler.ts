@@ -304,7 +304,7 @@ export class Scheduler {
     };
   }
 
-  constructor(host: SchedulerHost, grantBrokers: RepositoryGrantBrokers = new Map(), _instanceRouted = false) {
+  constructor(host: SchedulerHost, grantBrokers: RepositoryGrantBrokers = new Map()) {
     this.host = host;
     this.grantBrokers = grantBrokers;
   }
