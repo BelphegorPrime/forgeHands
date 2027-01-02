@@ -4,6 +4,7 @@ import { limitsSnapshot, runtimeLimitSnapshot } from '../agent/control-limits.ts
 import { notifyChannels } from '../notify/config.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
+import { logicalFactoryUsage } from '../agent/logical-factories.ts';
 import { DECISION_DEFAULT_LIMIT, decisionInboxSnapshot, humanBlockerItems } from './decision-inbox.ts';
 import { buildFactory } from './factory.ts';
 import { breakersSection } from './status/breakers.ts';
@@ -94,6 +95,10 @@ export function buildStatus(inputs: StatusInputs): Status {
       max_concurrent: runtimeLimits.effective.max_concurrent,
       max_rounds: config.maxRounds,
       max_runs_per_hour: runtimeLimits.effective.max_runs_per_hour,
+      // Only with a configured logical factory, so a legacy install's status does not change.
+      ...(config.factoryProfiles?.logicalFactories.length
+        ? { logical_factories: logicalFactoryUsage(config.factoryProfiles, jobs.list(), now) }
+        : {}),
     },
     ...breakersSection(config, jobs, now),
     summary: summarySection(config, jobs, now),

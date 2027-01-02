@@ -7,6 +7,7 @@ import { parseDirectConfig } from './direct.ts';
 import type { FactoryProfiles } from '../../types/factory.ts';
 import { assertFactoryReviews } from './factory-profiles.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
+import { assertLogicalFactories } from './logical-factories.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
 import { statusCookieSecureOf, statusPublicOf } from './operations.ts';
@@ -275,6 +276,12 @@ export function loadConfig(
     epicReviewerMetadataToken,
   });
   if (trusted.factoryProfiles) assertFactoryReviews(trusted.factoryProfiles, parsed);
+  if (trusted.factoryProfiles)
+    assertLogicalFactories(trusted.factoryProfiles.logicalFactories, {
+      allowedRepos: parsed.allowedRepos,
+      maxConcurrent: parsed.maxConcurrent,
+      maxRunsPerHour: parsed.maxRunsPerHour,
+    });
   const direct = trusted.factoryProfiles ? { ...parsed, factoryProfiles: trusted.factoryProfiles } : parsed;
   // Absent unless the trusted file sets it: the policy is restart-only and no environment variable can enable it.
   if (trusted.repositoryCredentials === undefined) return direct;

@@ -46,6 +46,7 @@ import { credentialRoleOf, enrolledStartSecrets, managedReviewerSecrets } from '
 import { factoryPin, routeWithin, tierAllowed } from './factory-routes.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
+import { logicalFactoryHold, logicalFactoryOf, pinLogicalFactory } from './logical-factories.ts';
 import type { Merger } from './merge.ts';
 import type { Nudger } from './nudge.ts';
 import { iterationLimitOf, type TicketPreflight } from './preflight.ts';
@@ -698,7 +699,7 @@ export class Scheduler {
 
   // The limit that keeps a queued job from starting now, checked in this order, or null when it may start: a `pause` or `drain` control hold that matches the job, a tier its factory profile does not allow, the clone breaker (no start while it
   // is open, and only the one half-open trial when its hold has passed), low disk space (DISK_MIN_FREE_GB, running jobs are not touched), the
-  // global concurrency, the concurrency its factory profile gives the repository, the quota hold of its tier (`tier` is that tier), the concurrency of its tier, the hourly limit.
+  // global concurrency, the concurrency its factory profile gives the repository, the budget of its logical factory, the quota hold of its tier (`tier` is that tier), the concurrency of its tier, the hourly limit.
   holdOf(
     job: Job,
     now: number,
@@ -706,7 +707,9 @@ export class Scheduler {
   ): {
     reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly' | 'profile';
     tier?: string;
-    scope?: 'global' | 'tier' | 'repository';
+    scope?: 'global' | 'tier' | 'repository' | 'factory';
+    /** With scope factory: the logical factory whose budget holds the job. */
+    factory?: string;
   } | null {
     const blocked = controlBlocks(this.host.jobs, job);
     if (!readOnly) this.noteControlGate(job, blocked, now);
@@ -735,6 +738,14 @@ export class Scheduler {
         ofRepository
     )
       return { reason: 'concurrency', scope: 'repository' };
+    // A logical factory's own budget, after the global limits and before the quota: an exhausted factory holds only its own jobs.
+    const budget = logicalFactoryHold(
+      logicalFactoryOf(this.host.config.factoryProfiles, job.event.repository.full_name),
+      this.host.jobs.list(),
+      running,
+      now,
+    );
+    if (budget) return budget;
     const effective = this.host.effectiveRoute(job, now).route;
     const tier = effective.tier;
     if ((this.cooldowns.get(tier) || 0) > now || !this.host.providerBreaker.canStart(tier))
@@ -1364,6 +1375,7 @@ export class Scheduler {
     if (dry) {
       if (factory) job.factory = factoryPin(factory);
       else delete job.factory;
+      pinLogicalFactory(job, this.host.config.factoryProfiles);
       Object.assign(job, {
         status: 'dry',
         started: now,
@@ -1501,6 +1513,7 @@ export class Scheduler {
         round_finding: roundFinding,
         same_head_reviewer: reviewer,
       });
+      pinLogicalFactory(job, this.host.config.factoryProfiles);
       if (
         !job.event.bot &&
         !job.event.same_head_review &&

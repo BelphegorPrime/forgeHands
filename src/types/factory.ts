@@ -37,7 +37,19 @@ export type ResolvedFactory = {
   revision: string;
 };
 
+/** An operator-owned group of repositories with a start budget of its own (runtime/config/logical-factories.ts). */
+export type LogicalFactory = {
+  id: string;
+  /** Lowercase owner/repo names; each repository is in at most one logical factory. */
+  repositories: string[];
+  /** Runs of the factory at once; null means only the global limit applies. */
+  maxConcurrent: number | null;
+  /** Starts of the factory in the last hour; null means only the global limit applies. */
+  maxStartsPerHour: number | null;
+};
+
 export type FactoryProfiles = {
   profiles: FactoryProfile[];
   factories: ResolvedFactory[];
+  logicalFactories: LogicalFactory[];
 };
