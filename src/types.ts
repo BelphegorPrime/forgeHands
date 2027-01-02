@@ -2,7 +2,7 @@
 export type Json = any;
 
 import type { HotfixWorkerBinding, ReleasePlanReview, RiskPolicy, ScenarioResult } from './types/contracts.ts';
-import type { ForgeKind } from './types/forge.ts';
+import type { ForgeEndpoint, ForgeKind } from './types/forge.ts';
 import type { FactoryProfiles, PinnedCheck } from './types/factory.ts';
 import type { WorkflowPlans } from './types/workflow.ts';
 
@@ -270,6 +270,8 @@ export interface DirectConfig extends BaseConfig {
   repositoryCredentials?: RepositoryCredentials;
   /** Top-level repositoryInstances from the trusted config file, decoded at startup; absent when no mounted file supplies it. */
   repositoryInstanceRouting?: RepositoryInstanceRouting;
+  /** The forge servers of the trusted file's forges list, with their tokens: the release path builds one forge per server. Never logged. Absent without a file. */
+  forgeInstances?: readonly ForgeEndpoint[];
   tracing: TraceConfig;
   apiUrl: string;
   apiKey: string;

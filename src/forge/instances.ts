@@ -1,5 +1,5 @@
 import { decodeConfigHttpUrl } from '../config-decoders.ts';
-import type { Forge, ForgeKind } from '../types/forge.ts';
+import type { Forge, ForgeEndpoint, ForgeKind } from '../types/forge.ts';
 import { FORGES } from './index.ts';
 
 /** One forge server as the operator configures it. Secrets are named here, never written here: their values come from the environment. */
@@ -29,7 +29,7 @@ const ENV_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 export function parseForgeInstances(raw: unknown, env: NodeJS.ProcessEnv): ForgeInstance[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('forges must be a non-empty list of forge servers');
   const seen = new Set<string>();
-  return raw.map((entry, index) => {
+  const instances = raw.map((entry, index) => {
     const where = 'forges[' + index + ']';
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry))
       throw new Error(where + ' must be an object');
@@ -65,6 +65,15 @@ export function parseForgeInstances(raw: unknown, env: NodeJS.ProcessEnv): Forge
       webhookSecret,
     };
   });
+  // Each server has its own secret: with one shared value the server that signed a delivery could not be told apart. Refused by name, not value.
+  instances.forEach((instance, index) => {
+    const first = instances.findIndex((other) => other.webhookSecret === instance.webhookSecret);
+    if (first < index)
+      throw new Error(
+        'forges[' + index + '] and forges[' + first + '] name the same webhook secret value; each server needs its own',
+      );
+  });
+  return instances;
 }
 
 /**
@@ -73,9 +82,9 @@ export function parseForgeInstances(raw: unknown, env: NodeJS.ProcessEnv): Forge
  */
 export class ForgeRegistry {
   private readonly forges: Map<string, Forge>;
-  readonly instances: readonly ForgeInstance[];
+  readonly instances: readonly ForgeEndpoint[];
 
-  constructor(instances: readonly ForgeInstance[], make: (instance: ForgeInstance) => Forge) {
+  constructor(instances: readonly ForgeEndpoint[], make: (instance: ForgeEndpoint) => Forge) {
     this.instances = instances;
     this.forges = new Map(instances.map((instance) => [instance.name, make(instance)]));
   }

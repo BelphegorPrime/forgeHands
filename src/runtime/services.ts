@@ -114,6 +114,7 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
   let repositoryInstances = fromFile?.repositoryInstances;
   const config = loadConfig(effective, console, environment, trusted);
   if (fromFile) config.repositoryInstanceRouting = fromFile.repositoryInstanceRouting;
+  if (fromFile) config.forgeInstances = fromFile.trusted.forgeInstances;
   startup?.commit();
   let stop: (() => void) | undefined;
 

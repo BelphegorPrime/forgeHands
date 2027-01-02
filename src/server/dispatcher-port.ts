@@ -12,6 +12,7 @@ export type ServerDispatcher = Pick<
   | 'changeLimits'
   | 'enqueueReleasePlanAgent'
   | 'handOverTarget'
+  | 'handOverTargetVia'
   | 'stageHeldHotfix'
   // Webhook entries: the forge events the server routes to the dispatcher
   | 'approve'

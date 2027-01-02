@@ -94,9 +94,9 @@ The operator releases #445 from its open prerequisite #1513 (a writable disposab
 
 ForgeHands does not calculate money. Tokens are the primary figure everywhere: the dashboard and the status snapshot show token counts, per model (the configured `agent.llm.model` of each attempt), and sorting and the "most expensive" ranking use tokens. Money is secondary. A reported cost is kept in the ledger only where it arrives with the token counts of the same LLM request or metrics read; ForgeHands adds no source, read or calculation for it. Where it is shown, it comes after the tokens and is never the headline or the sort key. The `$` columns and the "USD" wording from #322 and #1277 are dropped, and the README says so. A currency that the ledger reports is kept as reported, never converted or summed.
 
-## The release flow waits for instance routing (2026-12-15, #1481)
+## The release path routes by instance; the wait for instance routing is over (2027-01-02, #1502)
 
-The release path stays on the instance `default` until epic #1412 routes each repository to the instance that hosts it. Routing the release path now is not done: it would change the release gates before the instance model is in place. Epic #3 is closed without it only after #1412 has been finished or this entry is superseded.
+Epic #1412 is closed, so the condition of the earlier entry (2026-12-15, #1481) is met. The release path (tag and release, artifact wait, deployment proposal) writes through the forge server that hosts the repository, chosen by the top-level `repositoryInstances` map. One configured server is used as before, from the flat settings and under the name `default`. With several, a missing, ambiguous or unknown entry refuses the release and never falls back to `default`, and a server whose client lacks a release call is refused too. A delivery belongs to the server whose own webhook secret verifies it; servers with one shared secret are refused at start. Only the release merges of a server other than the flat one are handled, and a failed deployment hand-over is written through its server. Other forge calls, the ordinary dispatcher path and the hotfix stage workflows are not routed yet. See the README, Release and hotfix tickets.
 
 ## Release tickets stay on Forgejo; the GitLab check is not part of epic #3 (2026-12-15, #1481)
 
