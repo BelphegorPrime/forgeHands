@@ -331,6 +331,8 @@ export interface DirectConfig extends BaseConfig {
   repoContractGate?: boolean;
   /** DOCUMENTATION_DRIFT_REPORT: comment when a mapped document was not changed with its sources. Off by default. See agent/documentation-drift.ts. */
   documentationDriftReport?: boolean;
+  /** AGENTS_MD_CHECK: a weekly ticket for what AGENTS.md names and the repository does not have. Off by default. See agent/agents-md-check.ts. */
+  agentsMdCheck?: boolean;
   /** REQUIRED_APPROVALS: how many distinct reviewers must approve the head commit (review and both). */
   requiredApprovals: number;
   approvalGraceMs: number;
@@ -1078,6 +1080,8 @@ export interface FiledFinding {
   reason: string;
   issue: number;
   filed_at: number;
+  /** What the ticket of the AGENTS.md check named (see agent/agents-md-check.ts); absent for a recurring reason. */
+  targets?: string[];
 }
 
 export interface ReleaseFieldContext {

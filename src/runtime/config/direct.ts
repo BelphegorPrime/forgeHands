@@ -325,6 +325,8 @@ export function parseDirectConfig(
     repoContractGate: switchOff(env.REPO_CONTRACT_GATE, 'REPO_CONTRACT_GATE'),
     // Off unless 1: a green pull request that leaves a mapped document unchanged gets a comment (agent/documentation-drift.ts).
     documentationDriftReport: switchOff(env.DOCUMENTATION_DRIFT_REPORT, 'DOCUMENTATION_DRIFT_REPORT'),
+    // Off unless 1: a weekly ticket names what AGENTS.md mentions and the repository does not have (agent/agents-md-check.ts).
+    agentsMdCheck: switchOff(env.AGENTS_MD_CHECK, 'AGENTS_MD_CHECK'),
     requiredApprovals,
     minReviewChars: positiveInt(env.MIN_REVIEW_CHARS, 300, 'MIN_REVIEW_CHARS', 20000),
     // An approval label without a verdict comment is checked again after this many seconds before it is taken off; 0 takes it off at once.

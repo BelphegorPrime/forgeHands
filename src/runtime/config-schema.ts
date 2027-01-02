@@ -72,6 +72,7 @@ export const configSections = {
     reviewerFamilyPolicy: ['REVIEWER_FAMILY_POLICY', 'text'],
     repoContractGate: ['REPO_CONTRACT_GATE', 'flag'],
     documentationDriftReport: ['DOCUMENTATION_DRIFT_REPORT', 'flag'],
+    agentsMdCheck: ['AGENTS_MD_CHECK', 'flag'],
   },
   bots: {
     authors: ['BOT_AUTHORS', 'list'],
