@@ -323,6 +323,8 @@ export function parseDirectConfig(
     reviewerFamilyPolicy,
     // Off unless 1: the merge gate also applies the contract file of the repository, which can only add requirements (agent/contract-gate.ts).
     repoContractGate: switchOff(env.REPO_CONTRACT_GATE, 'REPO_CONTRACT_GATE'),
+    // Off unless 1: a green pull request that leaves a mapped document unchanged gets a comment (agent/documentation-drift.ts).
+    documentationDriftReport: switchOff(env.DOCUMENTATION_DRIFT_REPORT, 'DOCUMENTATION_DRIFT_REPORT'),
     requiredApprovals,
     minReviewChars: positiveInt(env.MIN_REVIEW_CHARS, 300, 'MIN_REVIEW_CHARS', 20000),
     // An approval label without a verdict comment is checked again after this many seconds before it is taken off; 0 takes it off at once.

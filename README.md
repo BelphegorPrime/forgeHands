@@ -438,6 +438,7 @@ For a separately started disposable Collector, you can still run `OTEL_SMOKE_END
 | `MIN_REVIEW_CHARS`                | 300                         | A review comment, or the body of an approving review, must be at least this long to count as evidence.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `REVIEWER_FAMILY_POLICY`          | `off`                       | Operator setting for the model family of the reviewer. `off` ignores it; `preferred` reports an unknown family or a reviewer and worker of the same family; `required` holds the run on either. The family is read only from an attempt-bound field of the authenticated OpenHands API; a requested alias, route, provider or gateway header is never proof. Where the deployed OpenHands version has no such field every attempt is `unknown`. See [Reviewer model family](#reviewer-model-family). |
 | `REPO_CONTRACT_GATE`              | off                         | `1` makes the merge gate apply `.forgehands/contract.yaml` of the base branch. The file can only add requirements to those of the operator. See [Repository engineering contract](#repository-engineering-contract). |
+| `DOCUMENTATION_DRIFT_REPORT`      | off                         | `1` writes a comment on a green pull request that changes files but not the document the contract maps to them. It blocks nothing. See [Documentation drift report](#documentation-drift-report). |
 | `APPROVAL_GRACE_SECONDS`          | 90                          | An approval label without a verdict comment is looked at once more after this long before it is taken off; `0` takes it off at once.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `CHECKS_FROM_CI`                  | `1`                         | The forge's check result of the pull request head is read by ForgeHands, given to the reviewer as data, and a failed head never gets an OK verdict. `0` switches it off. See [Checks from the forge](#checks-from-the-forge).                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `CLOSE_PULL_ON_CLOSED_TICKET`     | `1`                         | A CI event of an agent pull request (`ai/issue-<n>`) whose ticket is closed starts no run, and the pull request is closed with a comment; its branch stays. `0` starts no run either, but leaves the pull request open. Forgejo and Gitea only, see [CI events](#ci-events-fix-round-and-review). |
@@ -916,7 +917,27 @@ Operator settings are the floor. The contract adds checks and roles to it, and a
 
 A hand-over has the refusal reason `contract_human` and is one comment per head and set of reasons; after a restart it can be written once more.
 
-The drift check and AGENTS.md maintenance that would use the `documentation` mappings are not implemented.
+### Documentation drift report
+
+With `DOCUMENTATION_DRIFT_REPORT=1` (off by default, set by the operator) ForgeHands uses the `documentation` mappings of the contract to point out documents a pull request may have forgotten. It works without `REPO_CONTRACT_GATE`.
+
+```yaml
+version: 1
+documentation:
+  - path: README.md
+    covers: [src/config.ts, src/runtime/config]
+```
+
+An entry in `path` or `covers` is a file, or a folder with everything below it (written without a trailing slash); patterns such as `*` are not supported.
+
+- **When.** When a green commit of a pull request goes to review, and only for the commit that is still its head. A failed CI gets no report.
+- **What is reported.** A covered file changed (both names of a rename count) and the document did not, or the document does not exist at this commit. Whether a changed document is correct is not checked.
+- **How.** One comment per commit, without a mention. The ledger remembers it, so a repeated webhook or a restart does not repeat it. Other changes cause no comment.
+- **What it never does.** It starts no agent run, changes no document and does not hold a merge.
+
+The mappings of the base branch count, not those in the pull request. An invalid contract, a file list of 1,000 names or more and a failed read are logged and reported nowhere else. A forge without file reads gets no report.
+
+AGENTS.md maintenance (#1615) is not implemented.
 
 ### Safety nets for merges without a human
 

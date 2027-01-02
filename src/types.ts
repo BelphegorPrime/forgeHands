@@ -324,6 +324,8 @@ export interface DirectConfig extends BaseConfig {
   reviewerFamilyPolicy?: ReviewerFamilyPolicy;
   /** REPO_CONTRACT_GATE: the merge gate also applies `.forgehands/contract.yaml` of the base branch. Off by default. See agent/contract-gate.ts. */
   repoContractGate?: boolean;
+  /** DOCUMENTATION_DRIFT_REPORT: comment when a mapped document was not changed with its sources. Off by default. See agent/documentation-drift.ts. */
+  documentationDriftReport?: boolean;
   /** REQUIRED_APPROVALS: how many distinct reviewers must approve the head commit (review and both). */
   requiredApprovals: number;
   approvalGraceMs: number;

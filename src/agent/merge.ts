@@ -29,7 +29,7 @@ import { parseRiskEvidenceLines, type RiskTuple } from './risk-review-line.ts';
 import type { RiskPolicy } from './risk-rules.ts';
 
 const PAGE = 50;
-const MAX_FILES = 1000;
+export const MAX_FILES = 1000;
 // A held two-key merge is looked at again this often (the timer in the dispatch tick), so that a lifted HOLD_LABEL or a new commit is noticed.
 const HOLD_RECHECK_MS = 5 * 60000;
 const DAY_MS = 24 * 60 * 60000;
