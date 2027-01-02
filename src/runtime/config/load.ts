@@ -2,6 +2,7 @@ import { FORGES } from '../../forge/index.ts';
 import type { ForgeInstance } from '../../forge/instances.ts';
 import type { ForgeKind } from '../../types/forge.ts';
 import type { Config, Logger } from '../../types.ts';
+import { parseAuditAnchor } from './audit-anchor.ts';
 import { parseDirectConfig } from './direct.ts';
 import type { FactoryProfiles } from '../../types/factory.ts';
 import { assertFactoryReviews } from './factory-profiles.ts';
@@ -14,7 +15,7 @@ import { parseReleaseIntake } from './release.ts';
 import { parsePriorityLabels, priorityAgingHours, priorityInherit } from './routes.ts';
 import { parseScheduleTimezone } from './schedule.ts';
 import { parseRepositoryCredentials } from './repository-credentials.ts';
-import { assertAgentSecretsNameNoServerSecret } from './server-secrets.ts';
+import { assertAgentSecretsNameNoServerSecret, SERVER_SECRET_NAMES } from './server-secrets.ts';
 
 /** Settings that only the trusted mounted file can supply. The environment never fills them, so a leftover variable has no effect. */
 export type TrustedFileSettings = {
@@ -38,6 +39,7 @@ const FIXED_SECRET_NAMES = [
   'STATUS_TOKEN',
   'PRIORITY_CONTROL_FORGE_TOKEN',
   'EPIC_REVIEWER_METADATA_TOKEN',
+  'AUDIT_ANCHOR_TOKEN',
 ] as const;
 
 // Builds the map that parseRepositoryCredentials refuses: each reserved binding name with every value it resolves to. The lists come from
@@ -216,6 +218,18 @@ export function loadConfig(
     throw new Error(
       'Queue priority writes need a dedicated Forgejo identity excluded from allowed senders, priority labels, and CONTROL_TOKEN',
     );
+  const auditAnchor = parseAuditAnchor(env, {
+    forge,
+    connected: Boolean(forgeUrl && forgeToken),
+    allowedRepos,
+    otherSecrets: [
+      ...SERVER_SECRET_NAMES.filter((name) => name !== 'AUDIT_ANCHOR_TOKEN').map((name) => env[name]),
+      forgeToken,
+      ...(env.AGENT_SECRETS ?? '').split(',').map((name) => env[name.trim()]),
+      ...[...epicReviewers.values()].map(({ keySecret }) => secretEnv[keySecret]),
+      ...(trusted.forgeInstances ?? []).map((instance) => instance.token),
+    ],
+  });
   const statusPublic = statusPublicOf(env.STATUS_PUBLIC);
   if (statusPublic && statusToken !== null)
     throw new Error(
@@ -247,6 +261,7 @@ export function loadConfig(
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
     priorityControl,
+    auditAnchor,
     splitDepth: wholeOf(env.SPLIT_DEPTH, 0, 'SPLIT_DEPTH', 10),
   };
 

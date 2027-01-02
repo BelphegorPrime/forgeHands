@@ -141,7 +141,7 @@ const UNVERIFIED_GAP_KINDS: readonly AuditGapKind[] = [
 /**
  * Check the chain of a snapshot without writing anything. An edit, a deletion, a reorder or a truncated tail is reported as
  * `broken`. The first retained chained record is only anchored, since the rows before it may have been rotated out, and a
- * complete rewrite of the file (with its head) is not detectable without a checkpoint kept outside the ledger.
+ * complete rewrite of the file (with its head) only shows against a checkpoint kept outside the ledger (see audit-checkpoint.ts).
  */
 export function verifyAuditChain(snapshot: AuditSnapshot): AuditVerification {
   const problems: AuditProblem[] = [];

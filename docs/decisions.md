@@ -2,6 +2,14 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## The audit chain is anchored in a Forgejo repository, without a signature (2027-01-02, #1621)
+
+ForgeHands writes the newest audit link once an hour to a separate repository, with an account of its own that the agents cannot use. Checkpoints are not signed: the key would sit next to the ledger it protects. See [the ADR](adr/audit-anchor.md).
+
+## No OIDC; static scoped roles when somebody needs them (2027-01-02, #1622)
+
+The control API keeps its bearer tokens, and no identity provider is connected. Static roles with narrower rights are built when a second person or a script with limited rights needs access. Until then #1622 stays open and is not started.
+
 ## AGENTS.md maintenance starts without an agent (2027-01-02, #1615)
 
 The first stage is a weekly check without a model run: one ticket for the files, links and npm scripts that `AGENTS.md` names and the repository does not have. An agent that proposes the correction comes as a second stage. It may only replace a reported name by another one, never reword a line, and a human merges its draft.

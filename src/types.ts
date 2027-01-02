@@ -172,6 +172,8 @@ export interface BaseConfig {
   controlToken: string | null;
   /** Optional dedicated Forgejo service identity for operator-backed priority changes, never given to workers. */
   priorityControl: { login: string; token: string } | null;
+  /** AUDIT_ANCHOR_*: the repository outside the ledger that keeps the newest audit link, with its own credential. Null when off. See agent/audit-anchor.ts. */
+  auditAnchor?: { repository: string; branch: string; token: string } | null;
   /** STATUS_PUBLIC=1: without STATUS_TOKEN the status page and the metrics are open to everybody who can reach the port. Off by default. */
   statusPublic: boolean;
   /** STATUS_COOKIE_SECURE=1: mark the status session cookie Secure behind a TLS-terminating proxy. Off by default; TLS on the socket is always Secure. */
